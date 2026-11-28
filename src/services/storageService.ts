@@ -20,6 +20,7 @@ import {
   User,
   StaffRole,
   ROOT_FOUNDER_EMAIL,
+  isRootFounderIdentity,
   isStaffRoleAdmin,
   ClosetItem,
   Outfit,
@@ -161,7 +162,7 @@ async function hashSecret(input: string): Promise<string> {
  * on every user hydration and profile write.
  */
 function enforceRootFounderInvariants(user: User): User {
-  if ((user.email || '').trim().toLowerCase() === ROOT_FOUNDER_EMAIL) {
+  if (isRootFounderIdentity(user.email, user.uid)) {
     return {
       ...user,
       role: 'admin',
@@ -500,31 +501,43 @@ class CloudStorageEngine {
     try {
       // User profile
       unsubs.push(
-        onSnapshot(doc(firestore, 'users', uid), (snap) => {
-          if (snap.exists()) {
-            const current = this.getUserByUid(uid);
-            const merged = enforceRootFounderInvariants({
-              ...(current || {}),
-              ...(snap.data() as Partial<User>),
-            } as User);
-            this.persistUserMemory(merged);
-            cb.onUserUpdated(merged);
-          }
-        })
+        onSnapshot(
+          doc(firestore, 'users', uid),
+          (snap) => {
+            if (snap.exists()) {
+              const current = this.getUserByUid(uid);
+              const merged = enforceRootFounderInvariants({
+                ...(current || {}),
+                ...(snap.data() as Partial<User>),
+              } as User);
+              this.persistUserMemory(merged);
+              cb.onUserUpdated(merged);
+            }
+          },
+          () => {}
+        )
       );
 
       // Blocks & Mutes subcollections so feed filtering stays live across devices
       unsubs.push(
-        onSnapshot(collection(firestore, 'users', uid, 'blocks'), (snap) => {
-          this.blocks[uid] = snap.docs.map((d) => d.data() as SafetyUserEntry);
-          cb.onPosts(this.getVisibleFeedPosts(uid));
-        })
+        onSnapshot(
+          collection(firestore, 'users', uid, 'blocks'),
+          (snap) => {
+            this.blocks[uid] = snap.docs.map((d) => d.data() as SafetyUserEntry);
+            cb.onPosts(this.getVisibleFeedPosts(uid));
+          },
+          () => {}
+        )
       );
       unsubs.push(
-        onSnapshot(collection(firestore, 'users', uid, 'mutes'), (snap) => {
-          this.mutes[uid] = snap.docs.map((d) => d.data() as SafetyUserEntry);
-          cb.onPosts(this.getVisibleFeedPosts(uid));
-        })
+        onSnapshot(
+          collection(firestore, 'users', uid, 'mutes'),
+          (snap) => {
+            this.mutes[uid] = snap.docs.map((d) => d.data() as SafetyUserEntry);
+            cb.onPosts(this.getVisibleFeedPosts(uid));
+          },
+          () => {}
+        )
       );
 
       // Follows involving current user
@@ -896,7 +909,7 @@ class CloudStorageEngine {
       throw new Error('Target member profile not found.');
     }
 
-    const isTargetRoot = target.email.trim().toLowerCase() === ROOT_FOUNDER_EMAIL;
+    const isTargetRoot = isRootFounderIdentity(target.email, target.uid);
     if (isTargetRoot && (patch.staffRole !== 'head_admin' || !patch.ownerTag)) {
       throw new Error(`Primary Founder (${ROOT_FOUNDER_EMAIL}) cannot be demoted.`);
     }
@@ -1015,8 +1028,10 @@ class CloudStorageEngine {
   public deleteClosetItem(itemId: string): void {
     const target = this.closet.find((i) => i.itemId === itemId);
     this.closet = this.closet.filter((i) => i.itemId !== itemId);
-    if (target?.storagePath) deleteStorageFileByPath(target.storagePath);
-    if (target?.transparentStoragePath) deleteStorageFileByPath(target.transparentStoragePath);
+    if (target) {
+      deleteStorageFileByPath(target.storagePath || target.imageUrl);
+      deleteStorageFileByPath(target.transparentStoragePath || target.transparentPngUrl);
+    }
     if (this.isCloudActive(target?.userId) && db) {
       deleteDoc(doc(db, 'closet_items', itemId)).catch(() => {});
     }
@@ -1050,7 +1065,9 @@ class CloudStorageEngine {
   public deleteOutfit(outfitId: string): void {
     const target = this.outfits.find((o) => o.outfitId === outfitId);
     this.outfits = this.outfits.filter((o) => o.outfitId !== outfitId);
-    if (target?.previewStoragePath) deleteStorageFileByPath(target.previewStoragePath);
+    if (target) {
+      deleteStorageFileByPath(target.previewStoragePath || target.previewImageUrl);
+    }
     if (this.isCloudActive(target?.userId) && db) {
       deleteDoc(doc(db, 'outfits', outfitId)).catch(() => {});
     }
@@ -1243,8 +1260,8 @@ class CloudStorageEngine {
   public deletePost(postId: string): void {
     const target = this.posts.find((p) => p.postId === postId);
     this.posts = this.posts.filter((p) => p.postId !== postId);
-    if (target?.mediaStoragePath) deleteStorageFileByPath(target.mediaStoragePath);
     if (target) {
+      deleteStorageFileByPath(target.mediaStoragePath || target.mediaUrl);
       const author = this.getUserByUid(target.authorId);
       if (author && !this.isCloudActive(target.authorId)) {
         this.persistUserMemory({ ...author, postsCount: Math.max(0, author.postsCount - 1) });
@@ -1258,6 +1275,8 @@ class CloudStorageEngine {
   public toggleLike(postId: string, actor: User): void {
     const post = this.posts.find((p) => p.postId === postId);
     if (!post) return;
+    // Prevent blocked users from liking blocker's posts
+    if (this.getBlockedUsers(post.authorId).some((b) => b.targetUid === actor.uid)) return;
     if (!post.likes) post.likes = [];
     const idx = post.likes.findIndex((l) => l.userId === actor.uid);
     const likedNow = idx < 0;
@@ -1293,6 +1312,8 @@ class CloudStorageEngine {
   public addComment(postId: string, actor: User, text: string): void {
     const post = this.posts.find((p) => p.postId === postId);
     if (!post) return;
+    // Prevent blocked users from commenting on blocker's posts
+    if (this.getBlockedUsers(post.authorId).some((b) => b.targetUid === actor.uid)) return;
     if (!post.comments) post.comments = [];
 
     const comment: PostComment = {
@@ -1870,6 +1891,70 @@ class CloudStorageEngine {
 
   public addLog(log: AdminAuditLog): void {
     this.logs = [log, ...this.logs];
+  }
+
+  /**
+   * Executive Cold-Start Explore Feed Seeder:
+   * Publishes curated @mefe / Founder editorial lookbook posts (`isEditorialFeatured: true`)
+   * so brand-new sign-ups landing on Explore immediately experience a vibrant curated feed.
+   */
+  public async seedOfficialEditorialPosts(actor: User): Promise<number> {
+    const seeds: Array<{ id: string; mediaUrl: string; caption: string }> = [
+      {
+        id: 'mefe_editorial_seed_1',
+        mediaUrl: '/assets/studio2d/starter/blazer_terracotta.jpg',
+        caption:
+          'Pick the feeling first, then dress for it. Structured terracotta linen for grounded, calm authority. #MEFE #EditorialCapsule',
+      },
+      {
+        id: 'mefe_editorial_seed_2',
+        mediaUrl: '/assets/studio2d/starter/trousers_cream.jpg',
+        caption:
+          'Pleated warm cream wool trousers — effortless movement and luminous daytime poise. #MEFE #MinimalistTailoring',
+      },
+      {
+        id: 'mefe_editorial_seed_3',
+        mediaUrl: '/assets/studio2d/starter/loafers_espresso.jpg',
+        caption:
+          'Dark cocoa penny loafers anchoring transitional autumn silhouettes from studio to evening. #MEFE #WardrobeFoundations',
+      },
+    ];
+
+    let created = 0;
+    const now = Date.now();
+    for (let i = 0; i < seeds.length; i++) {
+      const s = seeds[i];
+      if (this.posts.some((p) => p.postId === s.id)) continue;
+      const post: Post = {
+        postId: s.id,
+        authorId: actor.uid,
+        authorDisplayName: actor.displayName || 'MEFE Editorial',
+        authorUsername: actor.username || 'mefe',
+        authorPhotoURL: actor.photoURL || '/mefe-logo.jpg',
+        authorOwnerTag: actor.ownerTag,
+        authorRoleBadge: actor.customRoleBadge || 'Head Admin',
+        isEditorialFeatured: true,
+        visibility: 'everyone',
+        mediaUrl: s.mediaUrl,
+        mediaStoragePath: null,
+        caption: s.caption,
+        outfitId: null,
+        taggedItems: [],
+        taggedItemCount: 0,
+        likeCount: 0,
+        commentCount: 0,
+        bookmarkCount: 0,
+        likedByMe: false,
+        bookmarkedByMe: false,
+        comments: [],
+        likes: [],
+        editedAt: null,
+        createdAt: new Date(now - i * 60000).toISOString(),
+      };
+      this.addPost(post);
+      created++;
+    }
+    return created;
   }
 
   // People Search

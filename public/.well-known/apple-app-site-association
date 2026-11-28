@@ -3,29 +3,18 @@
     "apps": [],
     "details": [
       {
-        "appIDs": [
-          "TEAM_ID_PLACEHOLDER.app.mefe.wardrobe"
-        ],
+        "appID": "APPLE_TEAM_ID.app.mefe.wardrobe",
+        "appIDs": ["APPLE_TEAM_ID.app.mefe.wardrobe"],
+        "paths": ["/p/*", "/u/*", "/auth/action", "/auth/action/*"],
         "components": [
-          {
-            "/": "/p/*",
-            "comment": "Public shared look permalinks"
-          },
-          {
-            "/": "/u/*",
-            "comment": "Public user profile handles"
-          },
-          {
-            "/": "/auth/action*",
-            "comment": "Branded password reset and email verification flows"
-          }
+          { "/": "/p/*", "comment": "Open shared outfit post directly inside MEFE" },
+          { "/": "/u/*", "comment": "Open creator wardrobe profile directly inside MEFE" },
+          { "/": "/auth/action", "comment": "Handle password reset & email verification codes" }
         ]
       }
     ]
   },
   "webcredentials": {
-    "apps": [
-      "TEAM_ID_PLACEHOLDER.app.mefe.wardrobe"
-    ]
+    "apps": ["APPLE_TEAM_ID.app.mefe.wardrobe"]
   }
 }

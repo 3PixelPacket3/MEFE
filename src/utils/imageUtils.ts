@@ -385,16 +385,24 @@ export async function generateOutfitSnapshotWebP(options: {
  * Uploads a compressed image Blob to Firebase Storage when authenticated and configured,
  * or returns the compressed WebP DataURL for local/demo mode.
  */
+let storageBucketUnavailable = false;
+
 export async function uploadImageToStorage(
   blob: Blob,
   storagePath: string,
   fallbackDataUrl: string,
   customMetadata?: Record<string, string>
 ): Promise<UploadedImageResult> {
-  if (!storageBucket || !auth?.currentUser) {
+  if (
+    import.meta.env.VITE_STORAGE_ENABLED !== 'true' ||
+    storageBucketUnavailable ||
+    !storageBucket ||
+    !auth?.currentUser
+  ) {
     return { downloadUrl: fallbackDataUrl, storagePath: null };
   }
   try {
+    storageBucket.maxUploadRetryTime = 4000;
     const fileRef = ref(storageBucket, storagePath);
     const snapshot = await uploadBytes(fileRef, blob, {
       contentType: blob.type || 'image/webp',
@@ -405,16 +413,42 @@ export async function uploadImageToStorage(
     });
     const downloadUrl = await getDownloadURL(snapshot.ref);
     return { downloadUrl, storagePath };
-  } catch (error) {
-    console.warn('Firebase Storage upload fallback to compressed dataUrl:', error);
+  } catch {
+    storageBucketUnavailable = true;
     return { downloadUrl: fallbackDataUrl, storagePath: null };
   }
 }
 
-export async function deleteStorageFileByPath(storagePath?: string | null): Promise<void> {
-  if (!storagePath || !storageBucket || !auth?.currentUser) return;
+/**
+ * Deletes an orphaned Firebase Storage object by either its canonical storagePath
+ * (`users/{uid}/closet/item.webp`) OR its `https://firebasestorage.googleapis.com/...` URL.
+ * Safely ignores bundled `/assets/...`, `data:`, and `blob:` URLs.
+ */
+export async function deleteStorageFileByPath(pathOrUrl?: string | null): Promise<void> {
+  if (
+    import.meta.env.VITE_STORAGE_ENABLED !== 'true' ||
+    storageBucketUnavailable ||
+    !pathOrUrl ||
+    !storageBucket ||
+    !auth?.currentUser
+  ) {
+    return;
+  }
+  const trimmed = pathOrUrl.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('/assets/') ||
+    trimmed.startsWith('./assets/') ||
+    (trimmed.startsWith('http') &&
+      !trimmed.includes('firebasestorage.googleapis.com') &&
+      !trimmed.includes('.firebasestorage.app'))
+  ) {
+    return;
+  }
   try {
-    const fileRef = ref(storageBucket, storagePath);
+    const fileRef = ref(storageBucket, trimmed);
     await deleteObject(fileRef);
   } catch (err) {
     console.warn('Storage file cleanup notice:', err);

@@ -25,7 +25,7 @@ import {
   Globe,
   Users,
   Lock,
-  Sparkles,
+  Award,
   Compass,
 } from 'lucide-react';
 import {
@@ -41,6 +41,7 @@ import { translations, Language } from '../../i18n/translations';
 import { storage } from '../../services/storageService';
 import { CameraCaptureModal } from '../camera/CameraCaptureModal';
 import { UserRoleBadges } from '../common/UserRoleBadges';
+import { PullToRefresh } from '../common/PullToRefresh';
 import { compressImageToWebP, uploadImageToStorage } from '../../utils/imageUtils';
 import { isNativePlatform, pickNativePhoto, shareNativeUrl } from '../../utils/platform';
 
@@ -307,6 +308,7 @@ export const SocialFeedScreen: React.FC<Props> = ({
   };
 
   return (
+    <PullToRefresh onRefresh={onSocialUpdated}>
     <div className="space-y-6 max-w-xl mx-auto pb-12">
       {toastMsg && (
         <div className="p-3 rounded-2xl bg-[#3C2F2F] text-white text-xs font-semibold flex items-center gap-2 shadow-md">
@@ -419,7 +421,7 @@ export const SocialFeedScreen: React.FC<Props> = ({
               >
                 {post.isEditorialFeatured && (
                   <div className="px-4 py-1.5 bg-gradient-to-r from-[#3C2F2F] via-[#2B201E] to-[#3C2F2F] text-[#F3DFB0] text-[10px] font-extrabold uppercase tracking-widest flex items-center gap-1.5">
-                    <Sparkles className="w-3 h-3 text-[#C5A059]" />
+                    <Award className="w-3 h-3 text-[#C5A059]" />
                     <span>MEFE Editorial Pick</span>
                   </div>
                 )}
@@ -1122,7 +1124,7 @@ export const SocialFeedScreen: React.FC<Props> = ({
               {canFeatureEditorial && visibility === 'everyone' && (
                 <label className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#FAF7F2] border border-[#C5A059]/50 cursor-pointer">
                   <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-[#A67F38] shrink-0" />
+                    <Award className="w-4 h-4 text-[#A67F38] shrink-0" />
                     <div>
                       <p className="text-xs font-bold text-[#3C2F2F]">Feature on Explore</p>
                       <p className="text-[11px] text-[#6B5E58]">
@@ -1256,5 +1258,6 @@ export const SocialFeedScreen: React.FC<Props> = ({
         title="Capture & Crop Look"
       />
     </div>
+    </PullToRefresh>
   );
 };

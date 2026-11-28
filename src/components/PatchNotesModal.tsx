@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Sparkles, CheckCircle2, History } from 'lucide-react';
+import { X, Bookmark, CheckCircle2, History } from 'lucide-react';
 import { PATCH_NOTES } from '../data/patchNotes';
 import { MefeSymbol } from './MefeSymbol';
 
@@ -70,7 +70,7 @@ export const PatchNotesModal: React.FC<Props> = ({ isOpen, onClose }) => {
               </div>
 
               <h3 className="font-serif font-bold text-base text-[#3C2F2F] flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 text-[#C5A059] shrink-0" />
+                <Bookmark className="w-4 h-4 text-[#C5A059] shrink-0" />
                 <span>{entry.title}</span>
               </h3>
 

@@ -52,6 +52,17 @@ const firebaseConfig = {
 const recaptchaEnterpriseKey = import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY || '';
 const legacyAppCheckKey = import.meta.env.VITE_FIREBASE_APPCHECK_KEY || '';
 const functionsRegion = import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION || 'us-central1';
+const firestoreDatabaseId =
+  import.meta.env.VITE_FIREBASE_DATABASE_ID ||
+  (firebaseConfig.projectId === 'mefe-88be4' ? 'mefe' : '(default)');
+
+function buildActionCodeSettings() {
+  if (typeof window === 'undefined') return undefined;
+  return {
+    url: `${window.location.origin}/auth/action`,
+    handleCodeInApp: false,
+  };
+}
 
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
@@ -79,13 +90,17 @@ if (isFirebaseConfigured()) {
     setPersistence(auth, browserLocalPersistence).catch(() => {});
 
     try {
-      db = initializeFirestore(app, {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
-      });
+      db = initializeFirestore(
+        app,
+        {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
+        },
+        firestoreDatabaseId
+      );
     } catch {
-      db = getFirestore(app);
+      db = getFirestore(app, firestoreDatabaseId);
     }
 
     storageBucket = getStorage(app);
@@ -205,7 +220,7 @@ export async function signUpWithEmailFirebase(
   const result = await createUserWithEmailAndPassword(auth, email, password);
   const fbUser = result.user;
   try {
-    await sendEmailVerification(fbUser);
+    await sendEmailVerification(fbUser, buildActionCodeSettings());
   } catch {
     // Non-fatal if verification rate-limited
   }
@@ -221,13 +236,13 @@ export async function signUpWithEmailFirebase(
 
 export async function resendVerificationEmailFirebase(): Promise<boolean> {
   if (!auth?.currentUser) return false;
-  await sendEmailVerification(auth.currentUser);
+  await sendEmailVerification(auth.currentUser, buildActionCodeSettings());
   return true;
 }
 
 export async function sendFirebasePasswordReset(email: string): Promise<boolean> {
   if (!auth) return false;
-  await sendPasswordResetEmail(auth, email);
+  await sendPasswordResetEmail(auth, email, buildActionCodeSettings());
   return true;
 }
 
@@ -270,7 +285,7 @@ export async function reauthenticateAndChangeEmail(
   }
   const cred = EmailAuthProvider.credential(auth.currentUser.email, currentPassword);
   await reauthenticateWithCredential(auth.currentUser, cred);
-  await verifyBeforeUpdateEmail(auth.currentUser, newEmail);
+  await verifyBeforeUpdateEmail(auth.currentUser, newEmail, buildActionCodeSettings());
 }
 
 export async function reauthenticatePasswordForDeletion(currentPassword: string): Promise<void> {
@@ -289,6 +304,10 @@ export async function callCloudFunction<TReq, TRes>(
   functionName: string,
   payload: TReq
 ): Promise<TRes | null> {
+  // Avoid firing 404 preflight calls when Cloud Functions are not enabled/deployed yet
+  if (import.meta.env.VITE_FUNCTIONS_ENABLED !== 'true') {
+    return null;
+  }
   if (!functions || !auth?.currentUser) {
     return null;
   }

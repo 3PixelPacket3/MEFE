@@ -3,6 +3,8 @@
 <!--
   MEFE Apple App Store Privacy Manifest (Xcode 16+ / iOS 26 SDK Compliance)
   Bundle ID: app.mefe.wardrobe
+  Includes explicit SDK privacy disclosures for Firebase Auth/Firestore/Storage,
+  Firebase App Check (App Attest), @sentry/react, and Firebase Crashlytics.
 -->
 <plist version="1.0">
 <dict>
@@ -51,6 +53,30 @@
     <dict>
       <key>NSPrivacyCollectedDataType</key>
       <string>NSPrivacyCollectedDataTypeCrashData</string>
+      <key>NSPrivacyCollectedDataTypeLinked</key>
+      <false/>
+      <key>NSPrivacyCollectedDataTypeTracking</key>
+      <false/>
+      <key>NSPrivacyCollectedDataTypePurposes</key>
+      <array>
+        <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+      </array>
+    </dict>
+    <dict>
+      <key>NSPrivacyCollectedDataType</key>
+      <string>NSPrivacyCollectedDataTypePerformanceData</string>
+      <key>NSPrivacyCollectedDataTypeLinked</key>
+      <false/>
+      <key>NSPrivacyCollectedDataTypeTracking</key>
+      <false/>
+      <key>NSPrivacyCollectedDataTypePurposes</key>
+      <array>
+        <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+      </array>
+    </dict>
+    <dict>
+      <key>NSPrivacyCollectedDataType</key>
+      <string>NSPrivacyCollectedDataTypeDeviceID</string>
       <key>NSPrivacyCollectedDataTypeLinked</key>
       <false/>
       <key>NSPrivacyCollectedDataTypeTracking</key>

@@ -73,11 +73,6 @@ export const MefeSymbol: React.FC<Props> = ({
       >
         FE
       </text>
-      {/* Couture star sparkle */}
-      <path
-        d="M62 24L63.5 27.5L67 29L63.5 30.5L62 34L60.5 30.5L57 29L60.5 27.5L62 24Z"
-        fill="#F3DFB0"
-      />
     </svg>
   );
 };

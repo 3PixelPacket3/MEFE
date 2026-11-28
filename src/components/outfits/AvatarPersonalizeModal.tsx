@@ -9,7 +9,6 @@ import {
   RotateCcw,
   Trash2,
   Loader2,
-  Sparkles,
 } from 'lucide-react';
 import {
   AvatarConfig,
@@ -20,7 +19,7 @@ import {
 } from '../../types';
 import { STUDIO_MODELS, resolveStudioModel } from '../../data/studioAnchors';
 import { loadTransparentStudioAsset } from '../../utils/canvasCutout';
-import { compressImageToWebP, uploadImageToStorage } from '../../utils/imageUtils';
+import { compressImageToWebP, uploadImageToStorage, deleteStorageFileByPath } from '../../utils/imageUtils';
 import { isNativePlatform, pickNativePhoto } from '../../utils/platform';
 import { CameraCaptureModal } from '../camera/CameraCaptureModal';
 import { PhotoCutoutModal } from '../closet/PhotoCutoutModal';
@@ -144,9 +143,18 @@ export const AvatarPersonalizeModal: React.FC<Props> = ({
     try {
       let finalFaceUrl = faceOverlayUrl;
       let finalFacePath = avatarConfig.faceStoragePath || null;
-      if (pendingFaceBlob && faceOverlayUrl) {
+      if (!faceOverlayUrl && (avatarConfig.faceStoragePath || avatarConfig.faceOverlayUrl)) {
+        deleteStorageFileByPath(avatarConfig.faceStoragePath || avatarConfig.faceOverlayUrl).catch(
+          () => {}
+        );
+        finalFacePath = null;
+      } else if (pendingFaceBlob && faceOverlayUrl) {
+        const oldFace = avatarConfig.faceStoragePath || avatarConfig.faceOverlayUrl;
         const path = `users/${userId}/avatar/face_overlay_${Date.now()}.webp`;
         const up = await uploadImageToStorage(pendingFaceBlob, path, faceOverlayUrl);
+        if (oldFace && oldFace !== up.downloadUrl) {
+          deleteStorageFileByPath(oldFace).catch(() => {});
+        }
         finalFaceUrl = up.downloadUrl;
         finalFacePath = up.storagePath;
       }
@@ -154,8 +162,11 @@ export const AvatarPersonalizeModal: React.FC<Props> = ({
       let finalBodyUrl = customBodyUrl;
       let finalBodyPath = avatarConfig.customBodyStoragePath || null;
       if (pendingBodyBlob && customBodyUrl) {
-        const path = `users/${userId}/avatar/custom_fullbody.webp`;
+        const path = `users/${userId}/avatar/custom_fullbody_${Date.now()}.webp`;
         const up = await uploadImageToStorage(pendingBodyBlob, path, customBodyUrl);
+        if (avatarConfig.customBodyStoragePath && avatarConfig.customBodyStoragePath !== up.storagePath) {
+          deleteStorageFileByPath(avatarConfig.customBodyStoragePath).catch(() => {});
+        }
         finalBodyUrl = up.downloadUrl;
         finalBodyPath = up.storagePath;
       }
@@ -279,7 +290,7 @@ export const AvatarPersonalizeModal: React.FC<Props> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="font-serif font-bold text-sm text-[#3C2F2F] flex items-center gap-1.5">
-                      <Sparkles className="w-4 h-4 text-[#B84A34]" />
+                      <Camera className="w-4 h-4 text-[#B84A34]" />
                       <span>{t.addMyFaceTitle}</span>
                     </h3>
                     <p className="text-[11px] text-[#6B5E58]">{t.addMyFaceSubtitle}</p>

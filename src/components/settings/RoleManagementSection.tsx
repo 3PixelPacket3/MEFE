@@ -6,7 +6,7 @@ import {
   Check,
   Loader2,
   Lock,
-  Sparkles,
+  Award,
 } from 'lucide-react';
 import {
   User,
@@ -314,7 +314,7 @@ export const RoleManagementSection: React.FC<Props> = ({ currentUser, onUserUpda
           {/* Custom Executive Badge Pill */}
           <div className="space-y-2">
             <label className="text-xs font-bold text-[#3C2F2F] flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-[#B84A34]" />
+              <Award className="w-3.5 h-3.5 text-[#B84A34]" />
               <span>Public Executive Role Pill (Optional, max 24 chars)</span>
             </label>
             <input

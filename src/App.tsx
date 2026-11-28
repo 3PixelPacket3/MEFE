@@ -57,7 +57,7 @@ import {
   PublicRouteSlug,
 } from './components/legal/PublicCompliancePage';
 import { MefeSymbol } from './components/MefeSymbol';
-import { WifiOff, CheckCircle2, Mail, X } from 'lucide-react';
+import { WifiOff, CheckCircle2, Mail, X, AlertTriangle } from 'lucide-react';
 
 function detectAuthActionParams(): AuthActionParams | null {
   if (typeof window === 'undefined') return null;
@@ -169,8 +169,10 @@ export default function App() {
   const [legalTab, setLegalTab] = useState<LegalTab>('privacy');
   const [isPatchNotesOpen, setIsPatchNotesOpen] = useState(false);
 
-  // User Toast & Network status
+  // User Toast, Unsaved Work Guard & Network status
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [hasUnsavedWork, setHasUnsavedWork] = useState(false);
+  const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -188,6 +190,27 @@ export default function App() {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 3500);
   }, []);
+
+  const guardNavigation = useCallback(
+    (action: () => void) => {
+      if (hasUnsavedWork) {
+        setPendingNavAction(() => action);
+        return;
+      }
+      action();
+    },
+    [hasUnsavedWork]
+  );
+
+  useEffect(() => {
+    if (!hasUnsavedWork) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedWork]);
 
   const hydrateLocalCollections = useCallback((uid: string) => {
     setClosetItems(storage.getClosetItems(uid));
@@ -551,11 +574,54 @@ export default function App() {
 
   return (
     <div className="min-h-[100dvh] flex flex-col bg-[#FAF7F2] text-[#3C2F2F] antialiased">
-      {/* Subtle Offline Banner ONLY when network connection drops */}
+      {/* Subtle Non-Blocking Offline Write-Queue Pill when network connectivity drops */}
       {!isOnline && (
-        <div className="bg-amber-800 text-white text-xs font-semibold px-4 py-2 flex items-center justify-center gap-2 sticky top-0 z-50">
-          <WifiOff className="w-3.5 h-3.5 shrink-0" />
-          <span>{t.offlineBadge} — Changes save locally and sync automatically when back online.</span>
+        <div className="fixed bottom-20 md:bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#3C2F2F]/95 text-[#FAF7F2] border border-[#C5A059]/60 shadow-xl text-xs font-semibold flex items-center gap-2 pointer-events-none whitespace-nowrap">
+          <WifiOff className="w-3.5 h-3.5 text-[#C5A059] shrink-0" />
+          <span>Offline — changes will sync automatically when reconnected</span>
+        </div>
+      )}
+
+      {/* Unsaved Outfit / Mood Reflection Guard Modal */}
+      {pendingNavAction && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/65 backdrop-blur-xs safe-modal">
+          <div className="w-full max-w-sm rounded-3xl bg-[#FAF7F2] border border-[#C5A059]/50 p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-serif font-bold text-base text-[#3C2F2F]">
+                  Discard unsaved work?
+                </h3>
+                <p className="text-xs text-[#6B5E58] mt-1 leading-relaxed">
+                  You have unsaved edits in your Studio or Mood Journal. Would you like to keep
+                  editing or discard them?
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingNavAction(null)}
+                className="px-4 py-2.5 rounded-xl bg-white border border-[#D8CFC4] text-xs font-bold text-[#3C2F2F] cursor-pointer min-h-[42px]"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = pendingNavAction;
+                  setPendingNavAction(null);
+                  setHasUnsavedWork(false);
+                  next();
+                }}
+                className="px-4 py-2.5 rounded-xl bg-[#B84A34] hover:bg-[#9C3C29] text-white text-xs font-bold cursor-pointer min-h-[42px]"
+              >
+                Discard & Leave
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -608,22 +674,26 @@ export default function App() {
         user={currentUser}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        onOpenSearch={() => setActiveTab('search')}
+        onOpenSearch={() => guardNavigation(() => setActiveTab('search'))}
         language={language}
         unreadNotificationsCount={unreadNotificationsCount}
         onOpenNotifications={() => setIsNotificationsOpen(true)}
-        onOpenMyProfile={handleOpenMyProfile}
-        onOpenSettings={() => {
-          setActiveTab('settings');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
+        onOpenMyProfile={() => guardNavigation(handleOpenMyProfile)}
+        onOpenSettings={() =>
+          guardNavigation(() => {
+            setActiveTab('settings');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          })
+        }
         onSignOut={handleSignOut}
-        onGoHome={() => {
-          setActiveTab('home');
-          setHighlightedPostId(null);
-          window.history.replaceState(null, '', '/');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
+        onGoHome={() =>
+          guardNavigation(() => {
+            setActiveTab('home');
+            setHighlightedPostId(null);
+            window.history.replaceState(null, '', '/');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          })
+        }
       />
 
       {/* Adaptive Layout Shell */}
@@ -631,12 +701,15 @@ export default function App() {
         <Navigation
           activeTab={activeTab}
           onTabChange={(tab) => {
-            setActiveTab(tab);
-            if (tab !== 'profile') {
-              setHighlightedPostId(null);
-              window.history.replaceState(null, '', '/');
-            }
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+            if (tab === activeTab) return;
+            guardNavigation(() => {
+              setActiveTab(tab);
+              if (tab !== 'profile') {
+                setHighlightedPostId(null);
+                window.history.replaceState(null, '', '/');
+              }
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            });
           }}
           language={language}
         />
@@ -715,6 +788,7 @@ export default function App() {
                 showToast('Removed piece from Closet.');
               }}
               onShopSimilar={(q, item) => handleOpenShopSimilar(q, item)}
+              onRefresh={() => setClosetItems(storage.getClosetItems(currentUser.uid))}
               userId={currentUser.uid}
               currency={currency}
               reducedMotion={currentUser.settings.appearance.reducedMotion}
@@ -795,6 +869,7 @@ export default function App() {
                 setActiveTab('home');
                 showToast(`Shared "${outfit.name}" to Feed.`);
               }}
+              onDirtyChange={setHasUnsavedWork}
               initialMoodTarget={studioFeelingSeed}
               lang={language}
             />
@@ -820,6 +895,7 @@ export default function App() {
                 if (fresh) setCurrentUser(fresh);
                 showToast('Check-in deleted.');
               }}
+              onDirtyChange={setHasUnsavedWork}
               initialDate={journalDateSeed}
               initialOutfitId={journalOutfitSeed}
               userId={currentUser.uid}

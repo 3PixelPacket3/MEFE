@@ -32,7 +32,7 @@ import { Language } from '../../i18n/translations';
 import { getDailyMefeQuote, getQuoteByIndex, MEFE_QUOTES } from '../../data/mefeQuotes';
 import { ImageCropModal } from '../common/ImageCropModal';
 import { UserRoleBadges } from '../common/UserRoleBadges';
-import { uploadImageToStorage } from '../../utils/imageUtils';
+import { uploadImageToStorage, deleteStorageFileByPath } from '../../utils/imageUtils';
 import { shareNativeUrl } from '../../utils/platform';
 
 interface Props {
@@ -145,12 +145,23 @@ export const ProfileScreen: React.FC<Props> = ({
 
   const handleCropSaved = async (dataUrl: string, blob: Blob) => {
     const isBanner = cropMode === 'banner';
+    const prevPathOrUrl = isBanner
+      ? currentUser.coverStoragePath || currentUser.coverPhotoURL
+      : currentUser.photoStoragePath || currentUser.photoURL;
+
     const path = `users/${currentUser.uid}/profile/${isBanner ? 'banner' : 'avatar'}_${Date.now()}.webp`;
     const uploaded = await uploadImageToStorage(blob, path, dataUrl);
+
+    if (prevPathOrUrl && prevPathOrUrl !== uploaded.downloadUrl) {
+      deleteStorageFileByPath(prevPathOrUrl).catch(() => {});
+    }
+
     const updated = storage.updateUserProfile({
       ...currentUser,
       photoURL: isBanner ? currentUser.photoURL : uploaded.downloadUrl,
+      photoStoragePath: isBanner ? currentUser.photoStoragePath : uploaded.storagePath,
       coverPhotoURL: isBanner ? uploaded.downloadUrl : currentUser.coverPhotoURL,
+      coverStoragePath: isBanner ? uploaded.storagePath : currentUser.coverStoragePath,
     });
     onUpdateUser(updated);
     notify(isBanner ? 'Cover banner updated.' : 'Profile photo updated.');

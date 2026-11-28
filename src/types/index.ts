@@ -8,6 +8,16 @@ export type StaffRole =
   | 'user';
 
 export const ROOT_FOUNDER_EMAIL = 'oharajoshua333@gmail.com';
+export const ROOT_FOUNDER_UID = (import.meta.env.VITE_ROOT_FOUNDER_UID || '').trim();
+
+export function isRootFounderIdentity(
+  email?: string | null,
+  uid?: string | null
+): boolean {
+  if ((email || '').trim().toLowerCase() === ROOT_FOUNDER_EMAIL) return true;
+  if (ROOT_FOUNDER_UID && uid && uid.trim() === ROOT_FOUNDER_UID) return true;
+  return false;
+}
 
 export function isStaffRoleAdmin(staffRole?: StaffRole | null): boolean {
   return (
@@ -19,11 +29,12 @@ export function isStaffRoleAdmin(staffRole?: StaffRole | null): boolean {
 }
 
 export function canManageExecutiveTeam(user?: {
+  uid?: string;
   email?: string;
   staffRole?: StaffRole;
 } | null): boolean {
   if (!user) return false;
-  if ((user.email || '').trim().toLowerCase() === ROOT_FOUNDER_EMAIL) return true;
+  if (isRootFounderIdentity(user.email, user.uid)) return true;
   return user.staffRole === 'head_admin' || user.staffRole === 'co_owner';
 }
 
@@ -108,7 +119,9 @@ export interface User {
   displayName: string; // 2-40 chars
   displayNameLower: string;
   photoURL: string | null;
+  photoStoragePath?: string | null;
   coverPhotoURL: string | null;
+  coverStoragePath?: string | null;
   bio: string; // max 200 chars
   pronouns: string | null; // max 25 chars
   location: string | null; // max 50 chars

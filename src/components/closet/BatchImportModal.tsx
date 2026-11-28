@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import {
   X,
   Images,
-  Sparkles,
+  Scissors,
   Check,
   Loader2,
   Trash2,
@@ -430,7 +430,7 @@ export const BatchImportModal: React.FC<Props> = ({
                       {isCleaning ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       ) : (
-                        <Sparkles className="w-3.5 h-3.5 text-[#C5A059]" />
+                        <Scissors className="w-3.5 h-3.5 text-[#C5A059]" />
                       )}
                       <span>Auto-Clean All Backdrops</span>
                     </button>
@@ -499,7 +499,7 @@ export const BatchImportModal: React.FC<Props> = ({
                       onClick={handleAutoCleanCurrent}
                       className="w-full py-2 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] hover:border-[#3C2F2F] text-xs font-bold text-[#3C2F2F] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <Sparkles className="w-3.5 h-3.5 text-[#B84A34]" />
+                      <Scissors className="w-3.5 h-3.5 text-[#B84A34]" />
                       <span>
                         {activeDraft.autoCleaned ? 'Backdrop Cleaned ✓' : t.autoCleanBackdrop}
                       </span>

@@ -2,6 +2,19 @@ import { PatchNoteEntry } from '../types';
 
 export const PATCH_NOTES: PatchNoteEntry[] = [
   {
+    version: 'v2.3.1',
+    date: '2026-11-28',
+    title:
+      'Live Cloud Deployment, Non-AI Editorial Iconography, Security Edge-Cases & Native Mobile UX Polish',
+    tag: 'Improvement',
+    highlights: [
+      'Pure Editorial Iconography: Replaced all AI-style sparkle icons across Navigation, Wardrobe Rail ("Try Starter Pieces"), Cutout Editor, Batch Import, Explore Picks, and Patch Notes with bespoke fashion & mindfulness icons (Compass, Shirt, Scissors, Award, Bookmark).',
+      'Security & Storage Hygiene Hardening: Added Firestore rules blocking comments/likes from blocked accounts, automatic Firebase Storage orphan file cleanup on closet/outfit/post/avatar/banner deletes or replacements, and Root Founder UID anchoring alongside oharajoshua333@gmail.com for Apple Hide-My-Email continuity.',
+      'Mobile & Foldable Touch Polish: Added >=24px stage edge gutter + touch-action: none to prevent OS back-swipe conflicts in 2D Avatar Studio, interactive two-finger pinch-to-zoom & 2D touch drag framing in ImageCropModal, pull-to-refresh on Feed & Closet, unsaved work confirmation guards on Studio & Mood Journal, and a non-blocking offline sync pill.',
+      'Production Build & Store Readiness: Added automatic post-build .map stripping for Firebase Hosting, expanded iOS PrivacyInfo.xcprivacy SDK disclosures (CrashData, PerformanceData, DeviceID), Universal Links paths (/p/*, /u/*, /auth/action), and one-click Explore Feed editorial seeding.',
+    ],
+  },
+  {
     version: 'v2.3.0',
     date: '2026-11-28',
     title:

@@ -7,7 +7,7 @@ import {
   Undo2,
   Redo2,
   RotateCcw,
-  Sparkles,
+  Scissors,
   Check,
   Loader2,
 } from 'lucide-react';
@@ -318,7 +318,7 @@ export const PhotoCutoutModal: React.FC<Props> = ({
               onClick={handleAutoClean}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#B84A34] hover:bg-[#9C3C29] text-white text-xs font-bold cursor-pointer min-h-[40px]"
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <Scissors className="w-3.5 h-3.5" />
               <span>{t.autoCleanBackdrop}</span>
             </button>
 

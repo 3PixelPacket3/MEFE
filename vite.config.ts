@@ -7,6 +7,11 @@ export default defineConfig(() => {
   return {
     base: '/',
     plugins: [react(), tailwindcss()],
+    build: {
+      // Generate hidden source maps only when SENTRY_AUTH_TOKEN is provided in CI;
+      // scripts/finalizeBuild.mjs strips any .map files before Firebase Hosting upload.
+      sourcemap: process.env.SENTRY_AUTH_TOKEN ? ('hidden' as const) : false,
+    },
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),

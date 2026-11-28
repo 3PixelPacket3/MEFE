@@ -16,6 +16,7 @@ import { translations, Language } from '../../i18n/translations';
 import { ClosetItemModal } from './ClosetItemModal';
 import { BatchImportModal } from './BatchImportModal';
 import { ClosetDoorsIntro } from './ClosetDoorsIntro';
+import { PullToRefresh } from '../common/PullToRefresh';
 
 interface Props {
   items: ClosetItem[];
@@ -25,6 +26,7 @@ interface Props {
   onUpdateItem: (item: ClosetItem) => void;
   onDeleteItem: (itemId: string) => void;
   onShopSimilar: (query: string, item?: ClosetItem) => void;
+  onRefresh?: () => Promise<void> | void;
   userId: string;
   currency: CurrencyCode;
   reducedMotion?: boolean;
@@ -39,6 +41,7 @@ export const ClosetScreen: React.FC<Props> = ({
   onUpdateItem,
   onDeleteItem,
   onShopSimilar,
+  onRefresh,
   userId,
   currency,
   reducedMotion = false,
@@ -97,6 +100,7 @@ export const ClosetScreen: React.FC<Props> = ({
   };
 
   return (
+    <PullToRefresh onRefresh={() => (onRefresh ? onRefresh() : undefined)}>
     <div className="space-y-6 pb-8">
       <ClosetDoorsIntro reducedMotion={reducedMotion} lang={lang} />
       {/* Top Action Bar */}
@@ -428,6 +432,7 @@ export const ClosetScreen: React.FC<Props> = ({
         lang={lang}
       />
     </div>
+    </PullToRefresh>
   );
 };
 

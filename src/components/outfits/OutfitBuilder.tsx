@@ -15,7 +15,7 @@ import {
   X,
   Globe,
   Lock,
-  Sparkles,
+  Shirt,
   DoorOpen,
   ChevronLeft,
   ChevronRight,
@@ -51,6 +51,7 @@ interface Props {
   onUpdateAvatarConfig: (config: AvatarConfig) => void;
   onSaveOutfit: (outfit: Outfit) => void;
   onReplayClosetDoors?: () => void;
+  onDirtyChange?: (isDirty: boolean) => void;
   initialSelectedItems?: ClosetItem[];
   initialMoodTarget?: string;
   initialScheduleDate?: string | null;
@@ -72,6 +73,7 @@ export const OutfitBuilder: React.FC<Props> = ({
   onUpdateAvatarConfig,
   onSaveOutfit,
   onReplayClosetDoors,
+  onDirtyChange,
   initialSelectedItems,
   initialMoodTarget,
   initialScheduleDate,
@@ -127,6 +129,20 @@ export const OutfitBuilder: React.FC<Props> = ({
   );
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+  const [savedSnapshotKey, setSavedSnapshotKey] = useState<string>(() =>
+    JSON.stringify((initialSelectedItems || []).map((i) => i.itemId))
+  );
+
+  const currentSnapshotKey = JSON.stringify(equippedIds);
+
+  useEffect(() => {
+    if (!onDirtyChange) return;
+    const isDirty = equippedIds.length > 0 && currentSnapshotKey !== savedSnapshotKey;
+    onDirtyChange(isDirty);
+    return () => {
+      onDirtyChange(false);
+    };
+  }, [equippedIds.length, currentSnapshotKey, savedSnapshotKey, onDirtyChange]);
 
   // Pointer drag / resize state on stage
   const dragStateRef = useRef<{
@@ -460,6 +476,8 @@ export const OutfitBuilder: React.FC<Props> = ({
 
       triggerHaptic('MEDIUM');
       onSaveOutfit(outfit);
+      setSavedSnapshotKey(JSON.stringify(equippedIds));
+      if (onDirtyChange) onDirtyChange(false);
       setIsSaveModalOpen(false);
       setOutfitName('');
       setSaveSuccess(
@@ -558,8 +576,8 @@ export const OutfitBuilder: React.FC<Props> = ({
 
       {/* Main Editorial Studio Split: Left True-Ratio 1:2 Stage | Right '90s Clueless Wardrobe Rail */}
       <div className="grid grid-cols-1 xl:grid-cols-[360px_minmax(0,1fr)] gap-5 items-start fold-split-container">
-        {/* LEFT: Strict Aspect-Preserving 1:2 Editorial Stage (zero head clipping on any screen!) */}
-        <div className="flex flex-col items-center gap-3 w-full">
+        {/* LEFT: Strict Aspect-Preserving 1:2 Editorial Stage (>=24px px-6 edge gutter prevents iOS/Android OS back-swipe conflict!) */}
+        <div className="flex flex-col items-center gap-3 w-full px-6 sm:px-0">
           <div
             ref={stageRef}
             onClick={() => setActiveLayerId(null)}
@@ -572,6 +590,7 @@ export const OutfitBuilder: React.FC<Props> = ({
                 : 'border-[#C5A059]/50'
             }`}
             style={{
+              touchAction: 'none',
               backgroundImage: `url("${STUDIO_STAGE_BG_URL}")`,
               backgroundSize: 'cover',
               backgroundPosition: 'center',
@@ -948,7 +967,7 @@ export const OutfitBuilder: React.FC<Props> = ({
                   : 'bg-[#FAF7F2] border-[#D8CFC4] text-[#6B5E58]'
               }`}
             >
-              <Sparkles className="w-3.5 h-3.5 text-[#9A6F26]" />
+              <Shirt className="w-3.5 h-3.5 text-[#9A6F26]" />
               <span>{t.tryStarterPieces}</span>
               <span
                 className={`w-2 h-2 rounded-full ${

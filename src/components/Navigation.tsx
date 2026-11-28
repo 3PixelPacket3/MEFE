@@ -6,7 +6,7 @@ import {
   BookOpen,
   Menu as MenuIcon,
   BarChart3,
-  Sparkles,
+  Compass,
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react';
@@ -132,7 +132,7 @@ export const Navigation: React.FC<Props> = ({ activeTab, onTabChange, language }
         {activeTab !== 'journal' && (
           <div className="mt-auto p-4 rounded-2xl bg-[#3C2F2F] text-white shadow-lg border border-[#C5A059]/35">
             <div className="flex items-center gap-2 mb-1.5">
-              <Sparkles className="w-4 h-4 text-[#C5A059]" />
+              <Compass className="w-4 h-4 text-[#C5A059]" />
               <span className="text-xs font-bold uppercase tracking-wider text-[#F3DFB0]">
                 {t.dailyAlignment}
               </span>

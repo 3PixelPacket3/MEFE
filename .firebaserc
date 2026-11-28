@@ -1,7 +1,7 @@
 {
   "projects": {
-    "default": "mefe-dev",
-    "dev": "mefe-dev",
-    "prod": "mefe-prod"
+    "default": "mefe-88be4",
+    "prod": "mefe-88be4",
+    "dev": "mefe-88be4"
   }
 }

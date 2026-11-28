@@ -10,12 +10,19 @@ import {
   onDocumentWritten,
 } from 'firebase-functions/v2/firestore';
 
+import { getFirestore } from 'firebase-admin/firestore';
+
 admin.initializeApp();
-const db = admin.firestore();
+const FIRESTORE_DATABASE_ID = process.env.FIRESTORE_DATABASE_ID || 'mefe';
+const db =
+  FIRESTORE_DATABASE_ID === '(default)'
+    ? getFirestore()
+    : getFirestore(FIRESTORE_DATABASE_ID);
 const bucket = admin.storage().bucket();
 
 const REGION = 'us-central1';
 const ROOT_FOUNDER_EMAIL = 'oharajoshua333@gmail.com';
+const ROOT_FOUNDER_UID = (process.env.ROOT_FOUNDER_UID || '').trim();
 
 const CALLABLE_OPTIONS = {
   region: REGION,
@@ -36,7 +43,10 @@ function isStaffAdminRole(role?: string | null): boolean {
 
 function isCallerRootFounder(request: CallableRequest): boolean {
   const email = String(request.auth?.token?.email || '').trim().toLowerCase();
-  return email === ROOT_FOUNDER_EMAIL;
+  const uid = String(request.auth?.uid || '').trim();
+  if (email === ROOT_FOUNDER_EMAIL) return true;
+  if (ROOT_FOUNDER_UID && uid === ROOT_FOUNDER_UID) return true;
+  return false;
 }
 
 function requireAuth(request: CallableRequest): string {

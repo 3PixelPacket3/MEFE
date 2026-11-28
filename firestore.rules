@@ -13,7 +13,8 @@ service cloud.firestore {
     function isRootFounder() {
       return isSignedIn()
         && ('email' in request.auth.token)
-        && request.auth.token.email == 'oharajoshua333@gmail.com';
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'oharajoshua333@gmail.com';
     }
 
     function isAdmin() {
@@ -60,13 +61,13 @@ service cloud.firestore {
       // Public profiles readable by signed-in members (email lives in users/{uid}/private/account)
       allow read: if isSignedIn();
 
-      // Standard user self-creation OR Root Founder automatic bootstrap
+      // Standard user self-creation OR Root Founder automatic bootstrap (supports merge: true)
       allow create: if isOwner(userId) && isValidBio(request.resource.data) && (
         (
-          request.resource.data.role == 'user' &&
+          (!('role' in request.resource.data) || request.resource.data.role == 'user') &&
           (!('staffRole' in request.resource.data) || request.resource.data.staffRole == 'user') &&
           (!('ownerTag' in request.resource.data) || request.resource.data.ownerTag == false) &&
-          request.resource.data.isPremium == false
+          (!('isPremium' in request.resource.data) || request.resource.data.isPremium == false)
         )
         || isRootFounder()
       );
@@ -221,7 +222,9 @@ service cloud.firestore {
 
       match /likes/{likerUid} {
         allow read: if isSignedIn();
-        allow create, delete: if isOwner(likerUid) && isNotBanned();
+        allow create: if isOwner(likerUid) && isNotBanned()
+          && !exists(/databases/$(database)/documents/users/$(get(/databases/$(database)/documents/posts/$(postId)).data.authorId)/blocks/$(request.auth.uid));
+        allow delete: if isOwner(likerUid);
       }
 
       match /comments/{commentId} {
@@ -230,7 +233,8 @@ service cloud.firestore {
           && request.resource.data.authorId == request.auth.uid
           && request.resource.data.text is string
           && request.resource.data.text.size() >= 1
-          && request.resource.data.text.size() <= 280;
+          && request.resource.data.text.size() <= 280
+          && !exists(/databases/$(database)/documents/users/$(get(/databases/$(database)/documents/posts/$(postId)).data.authorId)/blocks/$(request.auth.uid));
         allow delete: if isOwner(resource.data.authorId)
           || get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid
           || isAdmin();

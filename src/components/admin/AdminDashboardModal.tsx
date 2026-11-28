@@ -696,14 +696,41 @@ export const AdminDashboardModal: React.FC<Props> = ({
           )}
 
           {activeTab === 'team' && canManageTeam && (
-            <RoleManagementSection
-              currentUser={currentUser}
-              onUserUpdated={(updated) => {
-                setUsers(storage.getAllUsers());
-                setLogs(storage.getLogs());
-                if (updated.uid === currentUser.uid) onUpdateUser(updated);
-              }}
-            />
+            <div className="space-y-5">
+              <div className="p-4 rounded-3xl bg-white border border-[#C5A059]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                <div>
+                  <h4 className="font-serif font-bold text-sm text-[#3C2F2F]">
+                    Cold-Start Explore Feed Seeding
+                  </h4>
+                  <p className="text-xs text-[#6B5E58]">
+                    Publish official MEFE Editorial Pick capsules to Explore so new members never land on an empty feed.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const count = await storage.seedOfficialEditorialPosts(currentUser);
+                    notify(
+                      count > 0
+                        ? `Published ${count} official MEFE Editorial Pick looks to Explore.`
+                        : 'Official MEFE Editorial Pick looks are already live on Explore.'
+                    );
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-[#3C2F2F] hover:bg-[#261E1D] text-[#F3DFB0] text-xs font-bold cursor-pointer shrink-0 min-h-[42px]"
+                >
+                  Seed Explore Picks
+                </button>
+              </div>
+
+              <RoleManagementSection
+                currentUser={currentUser}
+                onUserUpdated={(updated) => {
+                  setUsers(storage.getAllUsers());
+                  setLogs(storage.getLogs());
+                  if (updated.uid === currentUser.uid) onUpdateUser(updated);
+                }}
+              />
+            </div>
           )}
 
           {activeTab === 'feedback' && (

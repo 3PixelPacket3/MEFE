@@ -10,7 +10,7 @@ import {
   BookOpen,
   Share2,
   Calendar as CalIcon,
-  Sparkles,
+  Layers,
 } from 'lucide-react';
 import { Outfit, ClosetItem, JournalEntry } from '../../types';
 import { STARTER_WARDROBE_ITEMS } from '../../data/studioAnchors';
@@ -164,7 +164,7 @@ export const OutfitCalendar: React.FC<Props> = ({
               }}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#B84A34] hover:bg-[#9C3C29] text-white text-xs font-bold cursor-pointer min-h-[40px]"
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <Layers className="w-3.5 h-3.5" />
               <span>{t.styleLookForDate}</span>
             </button>
           )}

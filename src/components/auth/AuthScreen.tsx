@@ -94,14 +94,29 @@ export const AuthScreen: React.FC<Props> = ({
     setIsSubmitting(true);
     try {
       if (isFirebaseConfigured()) {
-        const profile =
-          mode === 'signup'
-            ? await signUpWithEmailFirebase(cleanEmail, password, displayName.trim())
-            : await signInWithEmailFirebase(cleanEmail, password);
-        if (profile) {
-          const user = await storage.upsertAuthenticatedUser(profile);
-          onAuthenticated(user);
-          return;
+        try {
+          const profile =
+            mode === 'signup'
+              ? await signUpWithEmailFirebase(cleanEmail, password, displayName.trim())
+              : await signInWithEmailFirebase(cleanEmail, password);
+          if (profile) {
+            const user = await storage.upsertAuthenticatedUser(profile);
+            onAuthenticated(user);
+            return;
+          }
+        } catch (fbErr: unknown) {
+          const code = (fbErr as { code?: string })?.code || '';
+          const msg = fbErr instanceof Error ? fbErr.message : '';
+          // If Email/Password provider is not yet enabled in Firebase Console, fall through cleanly
+          // so the live deployment remains 100% usable while awaiting Console toggle
+          const providerNotEnabled =
+            code.includes('operation-not-allowed') ||
+            code.includes('configuration-not-found') ||
+            msg.includes('CONFIGURATION_NOT_FOUND') ||
+            msg.includes('OPERATION_NOT_ALLOWED');
+          if (!providerNotEnabled) {
+            throw fbErr;
+          }
         }
       }
 

@@ -17,6 +17,7 @@ interface Props {
   onUpdateAvatarConfig: (avatarConfig: AvatarConfig) => void;
   onLogMoodForDate?: (dateStr: string, outfitId?: string | null) => void;
   onShareOutfit?: (outfit: Outfit) => void;
+  onDirtyChange?: (isDirty: boolean) => void;
   initialMoodTarget?: string;
   lang: Language;
 }
@@ -31,6 +32,7 @@ export const OutfitsScreen: React.FC<Props> = ({
   onUpdateAvatarConfig,
   onLogMoodForDate,
   onShareOutfit,
+  onDirtyChange,
   initialMoodTarget,
   lang,
 }) => {
@@ -109,6 +111,7 @@ export const OutfitsScreen: React.FC<Props> = ({
           onUpdateAvatarConfig={onUpdateAvatarConfig}
           onSaveOutfit={onSaveOutfit}
           onReplayClosetDoors={() => setDoorReplayKey((k) => k + 1)}
+          onDirtyChange={onDirtyChange}
           initialSelectedItems={editingItems}
           initialMoodTarget={editingMood}
           initialScheduleDate={scheduleDateSeed}

@@ -18,6 +18,7 @@ interface Props {
   closetItems: ClosetItem[];
   onSaveEntry: (entry: JournalEntry) => void;
   onDeleteEntry: (journalId: string) => void;
+  onDirtyChange?: (isDirty: boolean) => void;
   initialDate?: string | null;
   initialOutfitId?: string | null;
   userId: string;
@@ -47,6 +48,7 @@ export const MoodJournalScreen: React.FC<Props> = ({
   outfits,
   onSaveEntry,
   onDeleteEntry,
+  onDirtyChange,
   initialDate,
   initialOutfitId,
   userId,
@@ -89,8 +91,19 @@ export const MoodJournalScreen: React.FC<Props> = ({
       setSelectedOutfitId(scheduled ? scheduled.outfitId : null);
       setEntryText('');
     }
+    if (onDirtyChange) onDirtyChange(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [date]);
+
+  // Notify parent when reflection notes have unsaved edits
+  useEffect(() => {
+    if (!onDirtyChange) return;
+    const savedText = entries.find((e) => e.date === date)?.entryText || '';
+    onDirtyChange(entryText.trim() !== savedText.trim());
+    return () => {
+      onDirtyChange(false);
+    };
+  }, [entryText, date, entries, onDirtyChange]);
 
   const toggleEmotion = (emotion: string) => {
     setSelectedEmotions((prev) =>
@@ -129,6 +142,7 @@ export const MoodJournalScreen: React.FC<Props> = ({
 
     onSaveEntry(entry);
     setEditingJournalId(entry.journalId);
+    if (onDirtyChange) onDirtyChange(false);
 
     confetti({
       particleCount: 35,
