@@ -1,909 +1,1043 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  X,
-  Check,
+  Save,
   Trash2,
+  Calendar,
+  Check,
+  User as UserIcon,
   ZoomIn,
   ZoomOut,
-  Calendar as CalIcon,
-  HelpCircle,
+  RotateCcw,
+  ArrowUp,
+  ArrowDown,
+  X,
+  Globe,
+  Lock,
+  Sparkles,
+  DoorOpen,
   ChevronLeft,
   ChevronRight,
   Loader2,
-  Palette,
-  Camera,
-  Image as ImageIcon,
-  Globe,
-  Lock,
+  Move,
 } from 'lucide-react';
-import { AvatarConfig, ClosetItem, ClothingCategory, Outfit, User } from '../../types';
-import { translations, Language } from '../../i18n/translations';
 import {
-  compressImageToWebP,
-  generateOutfitSnapshotWebP,
-  uploadImageToStorage,
-} from '../../utils/imageUtils';
-import { CameraCaptureModal } from '../camera/CameraCaptureModal';
-import { triggerHaptic } from '../../utils/platform';
-import confetti from 'canvas-confetti';
+  AvatarConfig,
+  ClosetItem,
+  ClothingCategory,
+  DEFAULT_FACE_TRANSFORM,
+  Outfit,
+  OutfitItemPlacement,
+} from '../../types';
+import {
+  CATEGORY_ANCHORS,
+  STARTER_WARDROBE_ITEMS,
+  STUDIO_STAGE_BG_URL,
+  resolveStudioModel,
+} from '../../data/studioAnchors';
+import { loadTransparentStudioAsset } from '../../utils/canvasCutout';
+import { compositeOutfitToTransparentWebP } from '../../utils/studioComposite';
+import { uploadImageToStorage } from '../../utils/imageUtils';
+import { AvatarPersonalizeModal } from './AvatarPersonalizeModal';
+import { translations, Language } from '../../i18n/translations';
 
 interface Props {
   closetItems: ClosetItem[];
-  user: User;
+  avatarConfig: AvatarConfig;
+  userId: string;
+  onUpdateAvatarConfig: (config: AvatarConfig) => void;
   onSaveOutfit: (outfit: Outfit) => void;
-  onUpdateAvatarConfig: (avatarConfig: AvatarConfig) => void;
+  onReplayClosetDoors?: () => void;
+  initialSelectedItems?: ClosetItem[];
   initialMoodTarget?: string;
-  initialItems?: ClosetItem[];
+  initialScheduleDate?: string | null;
   lang: Language;
 }
 
-const TOOLTIP_SEEN_KEY = 'mefe_studio_guide_v21';
-
-function getLocalDateOffset(days: number): string {
+function getLocalDateStr(offsetDays = 0): string {
   const d = new Date();
-  d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  d.setDate(d.getDate() + offsetDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
 }
-
-const ZONE_POSITIONS: Record<
-  ClothingCategory,
-  { top: string; left: string; width: string; zIndex: number }
-> = {
-  bottoms: { top: '47%', left: '50%', width: '48%', zIndex: 15 },
-  tops: { top: '23%', left: '50%', width: '50%', zIndex: 20 },
-  dresses: { top: '24%', left: '50%', width: '52%', zIndex: 22 },
-  outerwear: { top: '22%', left: '50%', width: '56%', zIndex: 26 },
-  shoes: { top: '79%', left: '50%', width: '38%', zIndex: 28 },
-  accessories: { top: '38%', left: '78%', width: '28%', zIndex: 32 },
-};
-
-const SKIN_TONES = [
-  { hex: '#F6DFCE', depth: 1, label: 'Porcelain' },
-  { hex: '#E8C1A8', depth: 2, label: 'Warm Sand' },
-  { hex: '#D4A17E', depth: 3, label: 'Honey' },
-  { hex: '#B47D56', depth: 4, label: 'Caramel' },
-  { hex: '#8B5A3C', depth: 5, label: 'Chestnut' },
-  { hex: '#5A3825', depth: 6, label: 'Espresso' },
-];
-
-const HAIR_COLORS = ['#1E1816', '#3C2A21', '#6E4730', '#A87C4F', '#C79B5A', '#8B3A2B', '#6B6662'];
-
-const SILHOUETTES: Array<{ id: AvatarConfig['baseModelId']; label: string }> = [
-  { id: 'editorial_classic', label: 'Editorial' },
-  { id: 'athletic_tall', label: 'Tailored' },
-  { id: 'curvy_sculpted', label: 'Sculpted' },
-  { id: 'petite_tailored', label: 'Petite' },
-];
-
-const HAIRSTYLES = [
-  { id: 'soft_waves', label: 'Waves' },
-  { id: 'sleek_bun', label: 'Sleek Bun' },
-  { id: 'cropped_chic', label: 'Bob' },
-  { id: 'curly_crown', label: 'Curly' },
-  { id: 'short_fade', label: 'Short' },
-];
 
 export const OutfitBuilder: React.FC<Props> = ({
   closetItems,
-  user,
-  onSaveOutfit,
+  avatarConfig,
+  userId,
   onUpdateAvatarConfig,
+  onSaveOutfit,
+  onReplayClosetDoors,
+  initialSelectedItems,
   initialMoodTarget,
-  initialItems,
+  initialScheduleDate,
   lang,
 }) => {
-  const [selectedItems, setSelectedItems] = useState<ClosetItem[]>(initialItems || []);
-  const [itemScales, setItemScales] = useState<Record<string, number>>({});
-  const [activeCategory, setActiveCategory] = useState<ClothingCategory | 'all'>('all');
-  const [outfitName, setOutfitName] = useState('');
-  const [moodTarget, setMoodTarget] = useState(initialMoodTarget || 'Confident & Intentional');
-  const [isPublicLookbook, setIsPublicLookbook] = useState(false);
-  const [scheduledDates, setScheduledDates] = useState<string[]>([getLocalDateOffset(0)]);
-  const [customDateInput, setCustomDateInput] = useState(getLocalDateOffset(0));
-  const [isDragOver, setIsDragOver] = useState(false);
-  const [isCustomizingAvatar, setIsCustomizingAvatar] = useState(false);
-  const [isBaseCameraOpen, setIsBaseCameraOpen] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [saveToast, setSaveToast] = useState<string | null>(null);
-  const [showGuide, setShowGuide] = useState(() => {
-    if (typeof localStorage === 'undefined') return false;
-    return localStorage.getItem(TOOLTIP_SEEN_KEY) !== 'true';
-  });
-
-  const baseRollInputRef = useRef<HTMLInputElement>(null);
   const t = translations[lang] || translations.en;
-  const av = user.avatarConfig;
+  const stageRef = useRef<HTMLDivElement | null>(null);
 
+  // Equipped garments & per-item placements
+  const [equippedIds, setEquippedIds] = useState<string[]>(() =>
+    (initialSelectedItems || []).map((i) => i.itemId)
+  );
+  const [placements, setPlacements] = useState<Record<string, OutfitItemPlacement>>(() => {
+    const map: Record<string, OutfitItemPlacement> = {};
+    (initialSelectedItems || []).forEach((item) => {
+      const anchor = CATEGORY_ANCHORS[item.category] || CATEGORY_ANCHORS.tops;
+      map[item.itemId] = { x: 0, y: 0, zIndex: anchor.zIndex, scale: 1 };
+    });
+    return map;
+  });
+  const [activeLayerId, setActiveLayerId] = useState<string | null>(null);
+  const [showZoneHints, setShowZoneHints] = useState(
+    () => !initialSelectedItems || initialSelectedItems.length === 0
+  );
+
+  // Wardrobe Rail controls
+  const [railCategory, setRailCategory] = useState<'all' | ClothingCategory>('all');
+  const [useStarterPieces, setUseStarterPieces] = useState<boolean>(
+    () => closetItems.length === 0
+  );
+
+  // Transparent cutout URL cache for base model & garments
+  const [resolvedBaseModelUrl, setResolvedBaseModelUrl] = useState<string>('');
+  const [resolvedGarmentUrls, setResolvedGarmentUrls] = useState<Record<string, string>>({});
+
+  // Personalize modal
+  const [isPersonalizeOpen, setIsPersonalizeOpen] = useState(false);
+
+  // Save & Schedule Modal
+  const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
+  const [outfitName, setOutfitName] = useState('');
+  const [moodTarget, setMoodTarget] = useState(initialMoodTarget || '');
+  const [isPublicLookbook, setIsPublicLookbook] = useState(false);
+  const [scheduledDates, setScheduledDates] = useState<string[]>(() =>
+    initialScheduleDate ? [initialScheduleDate] : []
+  );
+  const [pickerMonthDate, setPickerMonthDate] = useState<Date>(() =>
+    initialScheduleDate ? new Date(`${initialScheduleDate}T00:00:00`) : new Date()
+  );
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+
+  // Dragging state for micro-nudging equipped garments
+  const dragStateRef = useRef<{
+    itemId: string;
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  // Sync external seeds
   useEffect(() => {
     if (initialMoodTarget) setMoodTarget(initialMoodTarget);
   }, [initialMoodTarget]);
 
   useEffect(() => {
-    if (initialItems && initialItems.length > 0) setSelectedItems(initialItems);
-  }, [initialItems]);
+    if (initialScheduleDate) {
+      setScheduledDates((prev) =>
+        prev.includes(initialScheduleDate) ? prev : [...prev, initialScheduleDate].sort()
+      );
+      setPickerMonthDate(new Date(`${initialScheduleDate}T00:00:00`));
+    }
+  }, [initialScheduleDate]);
 
-  const dismissGuide = () => {
-    setShowGuide(false);
-    localStorage.setItem(TOOLTIP_SEEN_KEY, 'true');
+  useEffect(() => {
+    if (initialSelectedItems && initialSelectedItems.length > 0) {
+      setEquippedIds(initialSelectedItems.map((i) => i.itemId));
+      const map: Record<string, OutfitItemPlacement> = {};
+      initialSelectedItems.forEach((item) => {
+        const anchor = CATEGORY_ANCHORS[item.category] || CATEGORY_ANCHORS.tops;
+        map[item.itemId] = { x: 0, y: 0, zIndex: anchor.zIndex, scale: 1 };
+      });
+      setPlacements(map);
+      setShowZoneHints(false);
+    }
+  }, [initialSelectedItems]);
+
+  // Combined item catalog (user's closet + optional non-destructive starter pieces)
+  const railCatalog = useMemo(() => {
+    return useStarterPieces ? [...closetItems, ...STARTER_WARDROBE_ITEMS] : closetItems;
+  }, [closetItems, useStarterPieces]);
+
+  const itemById = useMemo(() => {
+    const map = new Map<string, ClosetItem>();
+    [...closetItems, ...STARTER_WARDROBE_ITEMS].forEach((i) => map.set(i.itemId, i));
+    return map;
+  }, [closetItems]);
+
+  const activeModel = resolveStudioModel(avatarConfig.baseModelId);
+
+  // Load transparent base model cutout (or custom full-body photo)
+  useEffect(() => {
+    let active = true;
+    if (avatarConfig.mode === 'custom_fullbody' && avatarConfig.customBodyUrl) {
+      setResolvedBaseModelUrl(avatarConfig.customBodyUrl);
+      return;
+    }
+    loadTransparentStudioAsset(activeModel.imageUrl, {
+      tolerance: 20,
+      feather: 1,
+      trim: false,
+      maxDimension: 1024,
+    }).then((url) => {
+      if (active) setResolvedBaseModelUrl(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [avatarConfig.mode, avatarConfig.customBodyUrl, activeModel.imageUrl]);
+
+  // Auto-remove white backdrops on starter garments & user garments lacking a saved transparentPngUrl
+  useEffect(() => {
+    let active = true;
+    railCatalog.forEach((item) => {
+      if (resolvedGarmentUrls[item.itemId]) return;
+      if (item.transparentPngUrl) {
+        setResolvedGarmentUrls((prev) => ({ ...prev, [item.itemId]: item.transparentPngUrl! }));
+        return;
+      }
+      if (item.itemId.startsWith('starter_')) {
+        const tol = item.itemId.includes('trousers_cream') ? 16 : 24;
+        loadTransparentStudioAsset(item.imageUrl, {
+          tolerance: tol,
+          feather: 1,
+          trim: true,
+          maxDimension: 720,
+        }).then((url) => {
+          if (active) setResolvedGarmentUrls((prev) => ({ ...prev, [item.itemId]: url }));
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [railCatalog, resolvedGarmentUrls]);
+
+  const equippedItems = useMemo(
+    () => equippedIds.map((id) => itemById.get(id)).filter((i): i is ClosetItem => Boolean(i)),
+    [equippedIds, itemById]
+  );
+
+  const toggleEquipItem = (item: ClosetItem) => {
+    setShowZoneHints(false);
+    if (equippedIds.includes(item.itemId)) {
+      setEquippedIds((prev) => prev.filter((id) => id !== item.itemId));
+      if (activeLayerId === item.itemId) setActiveLayerId(null);
+      return;
+    }
+
+    setEquippedIds((prev) => {
+      // Smart slot conflict resolution: dresses replace tops/bottoms and vice versa;
+      // same category replaces prior piece in that slot (except accessories where multiple allowed)
+      const filtered = prev.filter((id) => {
+        const existing = itemById.get(id);
+        if (!existing) return false;
+        if (item.category === 'dresses' && (existing.category === 'tops' || existing.category === 'bottoms')) {
+          return false;
+        }
+        if ((item.category === 'tops' || item.category === 'bottoms') && existing.category === 'dresses') {
+          return false;
+        }
+        if (item.category !== 'accessories' && existing.category === item.category) {
+          return false;
+        }
+        return true;
+      });
+      return [...filtered, item.itemId];
+    });
+
+    const anchor = CATEGORY_ANCHORS[item.category] || CATEGORY_ANCHORS.tops;
+    setPlacements((prev) => ({
+      ...prev,
+      [item.itemId]: prev[item.itemId] || { x: 0, y: 0, zIndex: anchor.zIndex, scale: 1 },
+    }));
+    setActiveLayerId(item.itemId);
   };
 
-  const toggleItem = (item: ClosetItem) => {
-    triggerHaptic('LIGHT');
-    setSelectedItems((prev) => {
-      const exists = prev.some((i) => i.itemId === item.itemId);
-      if (exists) return prev.filter((i) => i.itemId !== item.itemId);
-      const withoutSameSlot =
-        item.category === 'accessories' ? prev : prev.filter((i) => i.category !== item.category);
-      return [...withoutSameSlot, item];
+  const updateLayerPlacement = (
+    itemId: string,
+    updater: (cur: OutfitItemPlacement) => OutfitItemPlacement
+  ) => {
+    setPlacements((prev) => {
+      const item = itemById.get(itemId);
+      const anchor = CATEGORY_ANCHORS[item?.category || 'tops'] || CATEGORY_ANCHORS.tops;
+      const cur = prev[itemId] || { x: 0, y: 0, zIndex: anchor.zIndex, scale: 1 };
+      return { ...prev, [itemId]: updater(cur) };
     });
   };
 
-  const adjustScale = (itemId: string, delta: number) => {
-    setItemScales((prev) => {
-      const curr = prev[itemId] || 1;
-      return { ...prev, [itemId]: Math.max(0.7, Math.min(1.45, Number((curr + delta).toFixed(2)))) };
-    });
+  // Pointer drag-to-nudge on equipped garment
+  const handleGarmentPointerDown = (e: React.PointerEvent, itemId: string) => {
+    e.stopPropagation();
+    setActiveLayerId(itemId);
+    const cur = placements[itemId] || { x: 0, y: 0, zIndex: 30, scale: 1 };
+    dragStateRef.current = {
+      itemId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origX: cur.x,
+      origY: cur.y,
+    };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
 
-  const toggleDatePill = (dateStr: string) => {
+  const handleGarmentPointerMove = (e: React.PointerEvent) => {
+    const drag = dragStateRef.current;
+    const stage = stageRef.current;
+    if (!drag || !stage) return;
+    const rect = stage.getBoundingClientRect();
+    const dxPct = ((e.clientX - drag.startClientX) / rect.width) * 100;
+    const dyPct = ((e.clientY - drag.startClientY) / rect.height) * 100;
+    updateLayerPlacement(drag.itemId, (cur) => ({
+      ...cur,
+      x: Math.max(-40, Math.min(40, Math.round((drag.origX + dxPct) * 10) / 10)),
+      y: Math.max(-40, Math.min(40, Math.round((drag.origY + dyPct) * 10) / 10)),
+    }));
+  };
+
+  const handleGarmentPointerUp = () => {
+    dragStateRef.current = null;
+  };
+
+  const handleClearStage = () => {
+    setEquippedIds([]);
+    setActiveLayerId(null);
+  };
+
+  const toggleScheduledDate = (dateStr: string) => {
     setScheduledDates((prev) =>
       prev.includes(dateStr) ? prev.filter((d) => d !== dateStr) : [...prev, dateStr].sort()
     );
   };
 
-  const handleUploadBasePhoto = async (dataUrl: string, blob?: Blob) => {
-    let finalUrl = dataUrl;
-    if (blob) {
-      const up = await uploadImageToStorage(
-        blob,
-        `users/${user.uid}/studio/base_canvas_${Date.now()}.webp`,
-        dataUrl
-      );
-      finalUrl = up.downloadUrl;
-    }
-    onUpdateAvatarConfig({ ...av, customPhotoUrl: finalUrl });
-  };
-
-  const handleBaseRollChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const compressed = await compressImageToWebP(file, 1200, 0.84);
-    await handleUploadBasePhoto(compressed.dataUrl, compressed.blob);
-  };
-
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSaveOutfitConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (selectedItems.length === 0) return;
+    if (!outfitName.trim()) return;
     setIsSaving(true);
-
     try {
       const outfitId = `outfit_${Date.now()}`;
-      const finalName = outfitName.trim() || `Styled Look • ${moodTarget.split(' ')[0] || 'Edit'}`;
-
-      let previewImageUrl = selectedItems[0]?.imageUrl || null;
-      let previewStoragePath: string | null = null;
-      try {
-        const snapshot = await generateOutfitSnapshotWebP({
-          avatarUrl: av.customPhotoUrl,
-          skinTone: av.skinToneHex,
-          hairColor: av.hairColor,
-          items: selectedItems,
-          outfitName: finalName,
-          moodTarget,
-        });
-        const uploaded = await uploadImageToStorage(
-          snapshot.blob,
-          `users/${user.uid}/outfits/${outfitId}.webp`,
-          snapshot.dataUrl
-        );
-        previewImageUrl = uploaded.downloadUrl;
-        previewStoragePath = uploaded.storagePath;
-      } catch {
-        // Fallback to garment thumbnail
-      }
-
-      const canvasState: Outfit['avatarCanvasState'] = {};
-      const equippedOverrides: Outfit['equippedOverrides'] = {};
-      selectedItems.forEach((item, idx) => {
-        const scale = itemScales[item.itemId] || 1;
-        canvasState[item.itemId] = {
-          x: 50,
-          y: parseFloat(ZONE_POSITIONS[item.category].top),
-          zIndex: ZONE_POSITIONS[item.category].zIndex + idx,
-          scale,
-        };
-        equippedOverrides[item.itemId] = {
-          cut: item.garmentCut,
-          fitMode: item.fitMode,
-          scale,
+      const layers = equippedItems.map((item) => {
+        const anchor = CATEGORY_ANCHORS[item.category] || CATEGORY_ANCHORS.tops;
+        return {
+          item,
+          resolvedImageUrl:
+            resolvedGarmentUrls[item.itemId] || item.transparentPngUrl || item.imageUrl,
+          placement: placements[item.itemId] || { x: 0, y: 0, zIndex: anchor.zIndex, scale: 1 },
         };
       });
 
+      // Composite crisp 360x720 transparent WebP (no stage_bg.jpg)
+      const composite = await compositeOutfitToTransparentWebP({
+        avatarConfig,
+        layers,
+        width: 360,
+        height: 720,
+      });
+
+      let previewImageUrl: string | null = composite.dataUrl || null;
+      let previewStoragePath: string | null = null;
+      if (composite.blob && composite.dataUrl) {
+        const path = `users/${userId}/outfits/${outfitId}_preview.webp`;
+        const up = await uploadImageToStorage(composite.blob, path, composite.dataUrl);
+        previewImageUrl = up.downloadUrl;
+        previewStoragePath = up.storagePath;
+      }
+
       const now = new Date().toISOString();
-      const newOutfit: Outfit = {
+      const outfit: Outfit = {
         outfitId,
-        userId: user.uid,
-        name: finalName,
-        itemIds: selectedItems.map((i) => i.itemId),
-        moodTarget: moodTarget.trim() || 'Confident & Intentional',
-        scheduledDates: scheduledDates.length > 0 ? scheduledDates : [getLocalDateOffset(0)],
+        userId,
+        name: outfitName.trim(),
+        itemIds: equippedItems.map((i) => i.itemId),
+        moodTarget: moodTarget.trim() || 'Grounded & Confident',
+        scheduledDates,
         isPublicLookbook,
-        equippedOverrides,
-        avatarCanvasState: canvasState,
+        avatarCanvasState: placements,
         previewImageUrl,
         previewStoragePath,
         createdAt: now,
         updatedAt: now,
       };
 
-      onSaveOutfit(newOutfit);
-      triggerHaptic('MEDIUM');
-      confetti({
-        particleCount: 45,
-        spread: 55,
-        origin: { y: 0.6 },
-        colors: ['#B84A34', '#C5A059', '#3C2F2F'],
-      });
-
-      setSaveToast(`Saved "${finalName}" and added to your Calendar.`);
-      setTimeout(() => setSaveToast(null), 4000);
+      onSaveOutfit(outfit);
+      setIsSaveModalOpen(false);
       setOutfitName('');
+      setSaveSuccess(`Saved "${outfit.name}"${scheduledDates.length ? ` (${scheduledDates.length} date${scheduledDates.length > 1 ? 's' : ''})` : ''}`);
+      setTimeout(() => setSaveSuccess(null), 3500);
     } finally {
       setIsSaving(false);
     }
   };
 
-  const todayDate = getLocalDateOffset(0);
-  const tomorrowDate = getLocalDateOffset(1);
-  const filteredCloset =
-    activeCategory === 'all'
-      ? closetItems
-      : closetItems.filter((c) => c.category === activeCategory);
+  const filteredRailItems = railCatalog.filter(
+    (item) => railCategory === 'all' || item.category === railCategory
+  );
 
-  const cycleCategoryItem = (dir: -1 | 1) => {
-    if (filteredCloset.length === 0) return;
-    const currentInCat = selectedItems.find((s) =>
-      filteredCloset.some((fc) => fc.itemId === s.itemId)
-    );
-    const idx = currentInCat
-      ? filteredCloset.findIndex((fc) => fc.itemId === currentInCat.itemId)
-      : -1;
-    const nextIdx = (idx + dir + filteredCloset.length) % filteredCloset.length;
-    toggleItem(filteredCloset[nextIdx]);
-  };
+  const railCategories: Array<{ id: 'all' | ClothingCategory; label: string }> = [
+    { id: 'all', label: t.filterAll },
+    { id: 'tops', label: t.categoryTops },
+    { id: 'outerwear', label: t.categoryOuterwear },
+    { id: 'bottoms', label: t.categoryBottoms },
+    { id: 'dresses', label: t.categoryDresses },
+    { id: 'shoes', label: t.categoryShoes },
+    { id: 'accessories', label: t.categoryAccessories },
+  ];
 
-  // Silhouette proportions
-  const shoulderW =
-    av.baseModelId === 'athletic_tall'
-      ? 42
-      : av.baseModelId === 'petite_tailored'
-      ? 34
-      : av.baseModelId === 'curvy_sculpted'
-      ? 38
-      : 37;
-  const waistW =
-    av.baseModelId === 'curvy_sculpted' ? 23 : av.baseModelId === 'athletic_tall' ? 29 : 25;
-  const hipW =
-    av.baseModelId === 'curvy_sculpted' ? 42 : av.baseModelId === 'petite_tailored' ? 33 : 37;
+  const ft = { ...DEFAULT_FACE_TRANSFORM, ...(avatarConfig.faceTransform || {}) };
+  const activeLayerItem = activeLayerId ? itemById.get(activeLayerId) : null;
+  const activeLayerPlacement = activeLayerId ? placements[activeLayerId] : null;
+
+  // Mini month calendar grid inside Save & Schedule Modal
+  const pYear = pickerMonthDate.getFullYear();
+  const pMonth = pickerMonthDate.getMonth();
+  const pFirstDay = new Date(pYear, pMonth, 1).getDay();
+  const pDaysInMonth = new Date(pYear, pMonth + 1, 0).getDate();
+  const todayStr = getLocalDateStr(0);
+  const tomorrowStr = getLocalDateStr(1);
 
   return (
-    <div className="space-y-6 fold-flex-studio">
-      {saveToast && (
-        <div className="p-3 rounded-2xl bg-[#3C2F2F] text-white text-xs font-semibold flex items-center gap-2 shadow-md">
-          <Check className="w-4 h-4 text-[#C5A059]" />
-          <span>{saveToast}</span>
-        </div>
-      )}
-
-      {showGuide && (
-        <div className="p-4 rounded-2xl bg-white border border-[#EAE2D8] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-start gap-2.5 text-xs text-[#3C2F2F]">
-            <HelpCircle className="w-5 h-5 text-[#B84A34] shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold">Welcome to MEFE Outfit Studio</p>
-              <p className="text-[#6B5E58] mt-0.5">
-                Customize your editorial silhouette or upload your own base photo, tap or drag pieces from your ’90s Clueless Rail onto the canvas, and schedule the finished look to your Calendar.
-              </p>
-            </div>
-          </div>
+    <div className="space-y-4">
+      {/* Studio Top Utility Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={dismissGuide}
-            className="px-4 py-2 rounded-xl bg-[#3C2F2F] text-white text-xs font-bold shrink-0 cursor-pointer"
+            onClick={() => setIsPersonalizeOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[#3C2F2F] hover:bg-[#261E1D] text-[#F3DFB0] text-xs font-bold transition cursor-pointer min-h-[42px] shadow-xs"
           >
-            Got It
+            <UserIcon className="w-3.5 h-3.5 text-[#C5A059]" />
+            <span>{t.personalizeAvatarBtn}</span>
           </button>
+
+          {onReplayClosetDoors && (
+            <button
+              type="button"
+              onClick={onReplayClosetDoors}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-white border border-[#D8CFC4] hover:border-[#C5A059] text-[#3C2F2F] text-xs font-bold transition cursor-pointer min-h-[42px]"
+            >
+              <DoorOpen className="w-3.5 h-3.5 text-[#B84A34]" />
+              <span className="hidden sm:inline">{t.replayClosetEntrance}</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {equippedItems.length > 0 && (
+            <button
+              type="button"
+              onClick={handleClearStage}
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-2xl bg-white border border-[#D8CFC4] hover:border-rose-400 text-[#6B5E58] hover:text-rose-700 text-xs font-bold transition cursor-pointer min-h-[42px]"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{t.clearCanvas}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setIsSaveModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-[#B84A34] hover:bg-[#9C3C29] text-white text-xs font-bold shadow-md transition cursor-pointer min-h-[42px]"
+          >
+            <Save className="w-4 h-4" />
+            <span>{t.saveAndScheduleOutfit}</span>
+          </button>
+        </div>
+      </div>
+
+      {saveSuccess && (
+        <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center gap-2">
+          <Check className="w-4 h-4 text-emerald-700 shrink-0" />
+          <span>{saveSuccess}</span>
         </div>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-[330px_minmax(0,1fr)] gap-5 items-start">
-        {/* LEFT: Editorial Silhouette / Personal Photo Stage */}
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragOver(true);
-          }}
-          onDragLeave={() => setIsDragOver(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setIsDragOver(false);
-            const itemId = e.dataTransfer.getData('text/plain');
-            const found = closetItems.find((ci) => ci.itemId === itemId);
-            if (found) toggleItem(found);
-          }}
-          className={`min-w-0 rounded-3xl border-2 p-4 relative overflow-hidden transition-all shadow-sm ${
-            isDragOver
-              ? 'border-[#B84A34] bg-[#B84A34]/10 ring-4 ring-[#B84A34]/20'
-              : 'border-[#EAE2D8] bg-white'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <span className="text-xs font-extrabold uppercase tracking-wider text-[#3C2F2F]">
-              Outfit Canvas
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setIsCustomizingAvatar((v) => !v)}
-                className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#3C2F2F] text-white text-[11px] font-bold hover:bg-[#261E1D] transition cursor-pointer"
-              >
-                <Palette className="w-3.5 h-3.5 text-[#C5A059]" />
-                <span>{isCustomizingAvatar ? 'Done' : 'Customize'}</span>
-              </button>
-              {selectedItems.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedItems([])}
-                  className="p-1.5 rounded-full bg-[#FAF7F2] border border-[#EAE2D8] text-rose-700 hover:bg-rose-50 cursor-pointer"
-                  title={t.clearCanvas}
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Inline Non-AI Silhouette & Base Photo Customizer */}
-          {isCustomizingAvatar && (
-            <div className="mb-3 p-3.5 rounded-2xl bg-[#FAF7F2] border border-[#EAE2D8] space-y-3 text-xs">
-              <div>
-                <span className="font-bold text-[#3C2F2F] block mb-1.5">Silhouette</span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {SILHOUETTES.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => onUpdateAvatarConfig({ ...av, baseModelId: s.id, customPhotoUrl: null })}
-                      className={`py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                        !av.customPhotoUrl && av.baseModelId === s.id
-                          ? 'bg-[#B84A34] text-white'
-                          : 'bg-white border border-[#D8CFC4] text-[#3C2F2F]'
-                      }`}
-                    >
-                      {s.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <span className="font-bold text-[#3C2F2F] block mb-1.5">Skin Tone</span>
-                <div className="flex items-center gap-2 flex-wrap">
-                  {SKIN_TONES.map((tone) => (
-                    <button
-                      key={tone.hex}
-                      type="button"
-                      title={tone.label}
-                      onClick={() =>
-                        onUpdateAvatarConfig({
-                          ...av,
-                          skinToneHex: tone.hex,
-                          skinDepth: tone.depth,
-                          customPhotoUrl: null,
-                        })
-                      }
-                      className={`w-7 h-7 rounded-full border-2 cursor-pointer ${
-                        av.skinToneHex === tone.hex ? 'border-[#B84A34] scale-110' : 'border-[#D8CFC4]'
-                      }`}
-                      style={{ backgroundColor: tone.hex }}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <span className="font-bold text-[#3C2F2F] block mb-1.5">Hairstyle & Color</span>
-                <div className="flex flex-wrap gap-1 mb-2">
-                  {HAIRSTYLES.map((h) => (
-                    <button
-                      key={h.id}
-                      type="button"
-                      onClick={() =>
-                        onUpdateAvatarConfig({ ...av, hairStyleId: h.id, customPhotoUrl: null })
-                      }
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
-                        av.hairStyleId === h.id
-                          ? 'bg-[#3C2F2F] text-white'
-                          : 'bg-white border border-[#D8CFC4] text-[#3C2F2F]'
-                      }`}
-                    >
-                      {h.label}
-                    </button>
-                  ))}
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {HAIR_COLORS.map((hex) => (
-                    <button
-                      key={hex}
-                      type="button"
-                      onClick={() => onUpdateAvatarConfig({ ...av, hairColor: hex })}
-                      className={`w-6 h-6 rounded-full border-2 cursor-pointer ${
-                        av.hairColor === hex ? 'border-[#B84A34] scale-110' : 'border-white'
-                      }`}
-                      style={{ backgroundColor: hex }}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-[#EAE2D8] space-y-2">
-                <span className="font-bold text-[#3C2F2F] block">Or Use Your Own Base Photo</span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setIsBaseCameraOpen(true)}
-                    className="flex items-center justify-center gap-1 py-2 rounded-xl bg-[#B84A34] text-white font-bold cursor-pointer"
-                  >
-                    <Camera className="w-3.5 h-3.5" /> Camera
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => baseRollInputRef.current?.click()}
-                    className="flex items-center justify-center gap-1 py-2 rounded-xl bg-white border border-[#D8CFC4] text-[#3C2F2F] font-bold cursor-pointer"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5 text-[#B84A34]" /> Roll
-                  </button>
-                </div>
-                <input
-                  ref={baseRollInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={handleBaseRollChange}
-                />
-                {av.customPhotoUrl && (
-                  <button
-                    type="button"
-                    onClick={() => onUpdateAvatarConfig({ ...av, customPhotoUrl: null })}
-                    className="text-[11px] font-bold text-rose-700 hover:underline cursor-pointer"
-                  >
-                    Remove photo & return to editorial silhouette
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Tall 9:16 Editorial Stage */}
-          <div className="relative mx-auto w-full max-w-[290px] aspect-[1/1.85] rounded-2xl bg-gradient-to-b from-[#FAF7F2] via-[#F5EFE6] to-[#EAE1D5] border border-[#EAE2D8] overflow-hidden shadow-inner">
-            {av.customPhotoUrl ? (
+      {/* Main Editorial Studio Split: Left 1:2 Stage | Right '90s Clueless Wardrobe Rail */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(280px,360px)_minmax(0,1fr)] gap-5 items-start fold-split-container">
+        {/* LEFT: Vertical 1:2 Editorial Lookbook Stage */}
+        <div className="flex flex-col items-center gap-3 w-full">
+          <div
+            ref={stageRef}
+            onClick={() => setActiveLayerId(null)}
+            className="relative w-full max-w-[340px] aspect-[1/2] max-h-[70dvh] rounded-[28px] overflow-hidden border border-[#C5A059]/45 shadow-lg bg-[#F3EDE3] select-none touch-none"
+            style={{
+              backgroundImage: `url("${STUDIO_STAGE_BG_URL}")`,
+              backgroundSize: 'cover',
+              backgroundPosition: 'center',
+            }}
+          >
+            {/* Active 2D Transparent Base Model (Preset or Custom Full-Body) */}
+            {resolvedBaseModelUrl && (
               <img
-                src={av.customPhotoUrl}
-                alt="Base canvas"
-                className="w-full h-full object-cover"
+                src={resolvedBaseModelUrl}
+                alt={activeModel.label}
+                draggable={false}
+                className={`absolute inset-0 w-full h-full pointer-events-none select-none ${
+                  avatarConfig.mode === 'custom_fullbody'
+                    ? 'object-contain p-2'
+                    : 'object-cover'
+                }`}
+                style={{ zIndex: 5 }}
               />
-            ) : (
-              <svg viewBox="0 0 220 420" className="w-full h-full select-none">
-                <defs>
-                  <linearGradient id="studioShadow" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0%" stopColor={av.skinToneHex || '#E8C1A8'} />
-                    <stop offset="100%" stopColor={av.skinToneHex || '#E8C1A8'} stopOpacity="0.88" />
-                  </linearGradient>
-                </defs>
-
-                {/* Floor runway ellipse */}
-                <ellipse cx="110" cy="400" rx="64" ry="10" fill="#DCD2C4" />
-
-                {/* Hair behind head */}
-                {av.hairStyleId === 'soft_waves' && (
-                  <path
-                    d="M84 44 C76 62 74 92 84 114 L136 114 C146 92 144 62 136 44 C128 24 92 24 84 44 Z"
-                    fill={av.hairColor}
-                  />
-                )}
-                {av.hairStyleId === 'curly_crown' && (
-                  <circle cx="110" cy="52" r="34" fill={av.hairColor} />
-                )}
-                {av.hairStyleId === 'sleek_bun' && (
-                  <>
-                    <circle cx="110" cy="24" r="13" fill={av.hairColor} />
-                    <ellipse cx="110" cy="52" rx="22" ry="24" fill={av.hairColor} />
-                  </>
-                )}
-                {av.hairStyleId === 'cropped_chic' && (
-                  <path
-                    d="M84 46 C80 62 82 78 88 86 L132 86 C138 78 140 62 136 46 C128 24 92 24 84 46 Z"
-                    fill={av.hairColor}
-                  />
-                )}
-                {av.hairStyleId === 'short_fade' && (
-                  <ellipse cx="110" cy="46" rx="20" ry="20" fill={av.hairColor} />
-                )}
-
-                {/* Head & subtle editorial features */}
-                <ellipse cx="110" cy="58" rx="18" ry="22" fill="url(#studioShadow)" />
-                <circle cx="104" cy="56" r="1.7" fill={av.eyeColor || '#3C2F2F'} />
-                <circle cx="116" cy="56" r="1.7" fill={av.eyeColor || '#3C2F2F'} />
-                <path
-                  d="M105 67 Q110 70 115 67"
-                  stroke="#7D4C3E"
-                  strokeWidth="1.5"
-                  fill="none"
-                  strokeLinecap="round"
-                />
-
-                {/* Neck & collarbones */}
-                <path d="M103 78 L117 78 L119 95 L101 95 Z" fill="url(#studioShadow)" />
-
-                {/* Sculpted editorial arms */}
-                <path
-                  d={`M${110 - shoulderW} 102 C${110 - shoulderW - 14} 135 ${110 - shoulderW - 16} 175 ${110 - shoulderW - 8} 214`}
-                  stroke="url(#studioShadow)"
-                  strokeWidth="11"
-                  strokeLinecap="round"
-                  fill="none"
-                />
-                <path
-                  d={`M${110 + shoulderW} 102 C${110 + shoulderW + 14} 135 ${110 + shoulderW + 16} 175 ${110 + shoulderW + 8} 214`}
-                  stroke="url(#studioShadow)"
-                  strokeWidth="11"
-                  strokeLinecap="round"
-                  fill="none"
-                />
-
-                {/* Tailored base bodysuit torso */}
-                <path
-                  d={`M${110 - shoulderW} 100 Q110 92 ${110 + shoulderW} 100 L${110 + waistW} 172 Q${110 + hipW} 200 ${110 + hipW - 4} 226 L${110 - hipW + 4} 226 Q${110 - hipW} 200 ${110 - waistW} 172 Z`}
-                  fill="#F0E8DC"
-                  stroke="#C5A059"
-                  strokeWidth="1.5"
-                />
-                {/* Waistline guide */}
-                <line
-                  x1={110 - waistW}
-                  y1="172"
-                  x2={110 + waistW}
-                  y2="172"
-                  stroke="#C5A059"
-                  strokeDasharray="3 3"
-                />
-
-                {/* Tapered legs */}
-                <path
-                  d={`M${110 - hipW + 10} 226 L${110 - 16} 388 L${110 - 6} 388 L${110 - 4} 226 Z`}
-                  fill="url(#studioShadow)"
-                />
-                <path
-                  d={`M${110 + 4} 226 L${110 + 6} 388 L${110 + 16} 388 L${110 + hipW - 10} 226 Z`}
-                  fill="url(#studioShadow)"
-                />
-              </svg>
             )}
 
-            {/* Slot hint badges when empty */}
-            {selectedItems.length === 0 && (
-              <div className="absolute inset-x-3 bottom-3 p-2.5 rounded-xl bg-white/90 border border-[#EAE2D8] text-center text-[11px] font-semibold text-[#3C2F2F]">
-                Tap or drag garments from the Wardrobe Rail to layer your look
-              </div>
-            )}
-
-            {/* Real-time 2D Garment Layering */}
-            {selectedItems.map((item) => {
-              const zone = ZONE_POSITIONS[item.category];
-              const scale = itemScales[item.itemId] || 1;
-              const src = item.transparentPngUrl || item.imageUrl;
-              return (
-                <div
-                  key={item.itemId}
+            {/* Optional Feathered Oval Face Overlay */}
+            {avatarConfig.mode === 'preset_with_face' && avatarConfig.faceOverlayUrl && (
+              <div
+                className="absolute pointer-events-none"
+                style={{
+                  zIndex: 8,
+                  left: `${activeModel.headAnchor.centerXPct + ft.x}%`,
+                  top: `${activeModel.headAnchor.centerYPct + ft.y}%`,
+                  width: `${activeModel.headAnchor.widthPct * ft.scale}%`,
+                  height: `${activeModel.headAnchor.heightPct * ft.scale}%`,
+                  transform: `translate(-50%, -50%) rotate(${ft.rotation}deg)`,
+                  maskImage: 'radial-gradient(ellipse at center, black 62%, transparent 96%)',
+                  WebkitMaskImage: 'radial-gradient(ellipse at center, black 62%, transparent 96%)',
+                }}
+              >
+                <img
+                  src={avatarConfig.faceOverlayUrl}
+                  alt="Personal face"
+                  draggable={false}
+                  className="w-full h-full object-cover"
                   style={{
-                    top: zone.top,
-                    left: zone.left,
-                    width: zone.width,
-                    zIndex: zone.zIndex,
-                    transform: `translate(-50%, 0) scale(${scale})`,
+                    filter: `brightness(${ft.brightness}) saturate(${Math.max(
+                      0.6,
+                      1 + ft.warmth / 80
+                    )}) sepia(${ft.warmth > 0 ? ft.warmth / 100 : 0})`,
                   }}
-                  className="absolute group transition-transform duration-200"
-                >
-                  <img
-                    src={src}
-                    alt={item.name}
-                    className={`w-full aspect-square drop-shadow-lg ${
-                      item.transparentPngUrl
-                        ? 'object-contain'
-                        : 'object-cover rounded-2xl border-2 border-white'
-                    }`}
-                  />
-                  <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition absolute -top-2.5 right-0 flex items-center gap-0.5 bg-[#3C2F2F] text-white rounded-full px-1 py-0.5 shadow-md">
-                    <button
-                      type="button"
-                      onClick={() => adjustScale(item.itemId, -0.1)}
-                      className="p-0.5 hover:text-[#C5A059] cursor-pointer"
-                      aria-label="Scale down"
-                    >
-                      <ZoomOut className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => adjustScale(item.itemId, 0.1)}
-                      className="p-0.5 hover:text-[#C5A059] cursor-pointer"
-                      aria-label="Scale up"
-                    >
-                      <ZoomIn className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleItem(item)}
-                      className="p-0.5 hover:text-rose-400 cursor-pointer"
-                      aria-label="Remove item"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* RIGHT: '90s Clueless Wardrobe Rail + Save & Schedule */}
-        <div className="min-w-0 space-y-5">
-          <div className="p-4 sm:p-5 rounded-3xl bg-white border border-[#EAE2D8] shadow-xs space-y-4">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div>
-                <h3 className="font-serif font-bold text-base text-[#3C2F2F]">
-                  ’90s Clueless Wardrobe Rail
-                </h3>
-                <p className="text-xs text-[#6B5E58]">
-                  Tap or drag pieces onto your silhouette, or cycle items with arrows.
-                </p>
+                />
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => cycleCategoryItem(-1)}
-                  className="w-9 h-9 rounded-xl border border-[#D8CFC4] hover:bg-[#FAF7F2] flex items-center justify-center text-[#3C2F2F] cursor-pointer"
-                  aria-label="Previous piece"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => cycleCategoryItem(1)}
-                  className="w-9 h-9 rounded-xl border border-[#D8CFC4] hover:bg-[#FAF7F2] flex items-center justify-center text-[#3C2F2F] cursor-pointer"
-                  aria-label="Next piece"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
+            )}
 
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-              {(
-                [
-                  { id: 'all', label: 'All' },
-                  { id: 'tops', label: t.categoryTops },
-                  { id: 'outerwear', label: t.categoryOuterwear },
-                  { id: 'bottoms', label: t.categoryBottoms },
-                  { id: 'dresses', label: t.categoryDresses },
-                  { id: 'shoes', label: t.categoryShoes },
-                  { id: 'accessories', label: t.categoryAccessories },
-                ] as const
-              ).map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setActiveCategory(cat.id)}
-                  className={`px-3.5 py-2 rounded-full text-xs font-bold transition shrink-0 cursor-pointer min-h-[38px] ${
-                    activeCategory === cat.id
-                      ? 'bg-[#B84A34] text-white'
-                      : 'bg-[#FAF7F2] text-[#3C2F2F] border border-[#D8CFC4] hover:border-[#3C2F2F]'
-                  }`}
-                >
-                  {cat.label}
-                </button>
-              ))}
-            </div>
-
-            {filteredCloset.length === 0 ? (
-              <div className="py-10 px-4 text-center rounded-2xl bg-[#FAF7F2] border border-dashed border-[#D8CFC4] text-xs text-[#6B5E58]">
-                No pieces in this category yet. Add items in My Closet to style them here.
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-[320px] overflow-y-auto pr-1">
-                {filteredCloset.map((item) => {
-                  const isSelected = selectedItems.some((i) => i.itemId === item.itemId);
+            {/* First-Visit Subtle Dashed Body-Zone Hints */}
+            {showZoneHints && equippedItems.length === 0 && (
+              <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 12 }}>
+                {(
+                  [
+                    { key: 'outerwear', label: t.zoneTopOuterwear },
+                    { key: 'bottoms', label: t.zoneBottom },
+                    { key: 'shoes', label: t.zoneShoes },
+                    { key: 'accessories', label: t.zoneAccessories },
+                  ] as Array<{ key: ClothingCategory; label: string }>
+                ).map(({ key, label }) => {
+                  const a = CATEGORY_ANCHORS[key];
                   return (
                     <div
-                      key={item.itemId}
-                      draggable
-                      onDragStart={(e) => e.dataTransfer.setData('text/plain', item.itemId)}
-                      onClick={() => toggleItem(item)}
-                      className={`group relative rounded-2xl overflow-hidden aspect-[3/4] border text-left transition flex flex-col justify-end p-2 cursor-pointer select-none ${
-                        isSelected
-                          ? 'border-[#B84A34] ring-2 ring-[#B84A34] shadow-md'
-                          : 'border-[#EAE2D8] hover:border-[#3C2F2F] bg-[#FAF7F2]'
-                      }`}
+                      key={key}
+                      className="absolute rounded-2xl border border-dashed border-[#B84A34]/55 bg-[#FAF7F2]/25 flex items-center justify-center"
+                      style={{
+                        top: `${a.topPct}%`,
+                        left: `${a.leftPct}%`,
+                        width: `${a.widthPct}%`,
+                        height: `${a.heightPct}%`,
+                      }}
                     >
-                      <img
-                        src={item.imageUrl}
-                        alt={item.name}
-                        loading="lazy"
-                        className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition pointer-events-none"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent pointer-events-none" />
-                      {isSelected && (
-                        <span className="absolute top-2 right-2 w-6 h-6 rounded-full bg-[#B84A34] text-white flex items-center justify-center shadow-md">
-                          <Check className="w-3.5 h-3.5" />
-                        </span>
-                      )}
-                      <span className="relative text-[11px] font-bold text-white line-clamp-1">
-                        {item.name}
-                      </span>
-                      <span className="relative text-[9px] uppercase font-semibold text-[#F3DFB0]">
-                        {item.category}
+                      <span className="px-2 py-0.5 rounded-full bg-[#3C2F2F]/80 text-[#F3DFB0] text-[9px] font-bold tracking-wide">
+                        {label}
                       </span>
                     </div>
                   );
                 })}
               </div>
             )}
+
+            {/* Equipped Transparent Garment Layers (Draggable + Micro-Adjustable) */}
+            {equippedItems.map((item) => {
+              const anchor = CATEGORY_ANCHORS[item.category] || CATEGORY_ANCHORS.tops;
+              const p = placements[item.itemId] || { x: 0, y: 0, zIndex: anchor.zIndex, scale: 1 };
+              const isSelected = activeLayerId === item.itemId;
+              const src =
+                resolvedGarmentUrls[item.itemId] || item.transparentPngUrl || item.imageUrl;
+
+              return (
+                <div
+                  key={item.itemId}
+                  onPointerDown={(e) => handleGarmentPointerDown(e, item.itemId)}
+                  onPointerMove={handleGarmentPointerMove}
+                  onPointerUp={handleGarmentPointerUp}
+                  onPointerCancel={handleGarmentPointerUp}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveLayerId(item.itemId);
+                  }}
+                  className={`absolute cursor-grab active:cursor-grabbing transition-shadow ${
+                    isSelected
+                      ? 'ring-2 ring-[#B84A34] ring-offset-1 rounded-2xl bg-[#B84A34]/5'
+                      : 'hover:ring-1 hover:ring-[#C5A059]/70 rounded-2xl'
+                  }`}
+                  style={{
+                    top: `${anchor.topPct + p.y}%`,
+                    left: `${anchor.leftPct + p.x}%`,
+                    width: `${anchor.widthPct}%`,
+                    height: `${anchor.heightPct}%`,
+                    zIndex: p.zIndex,
+                    transform: `scale(${p.scale})`,
+                    transformOrigin: 'center center',
+                  }}
+                >
+                  <img
+                    src={src}
+                    alt={item.name}
+                    draggable={false}
+                    className="w-full h-full object-contain drop-shadow-md pointer-events-none select-none"
+                  />
+                </div>
+              );
+            })}
+
+            {/* Subtle Model Badge */}
+            <div className="absolute top-3 left-3 z-[55] px-2.5 py-1 rounded-full bg-[#3C2F2F]/80 text-[#F3DFB0] text-[10px] font-bold backdrop-blur-xs pointer-events-none">
+              {avatarConfig.mode === 'custom_fullbody'
+                ? t.myFullBodyBadge
+                : activeModel.label}
+            </div>
           </div>
 
-          {/* Save & Schedule Outfit Form */}
-          <form
-            onSubmit={handleSave}
-            className="p-5 rounded-3xl bg-white border border-[#EAE2D8] shadow-xs space-y-4"
-          >
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <h3 className="font-serif font-bold text-base text-[#3C2F2F]">
-                Save & Schedule Outfit ({selectedItems.length} {selectedItems.length === 1 ? 'piece' : 'pieces'})
-              </h3>
+          {/* Floating Micro-Adjustment Mini-Toolbar when an equipped garment is selected */}
+          {activeLayerItem && activeLayerPlacement && (
+            <div className="w-full max-w-[340px] p-3 rounded-2xl bg-white border border-[#C5A059]/60 shadow-md space-y-2 animate-in fade-in duration-150">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[#3C2F2F] truncate flex items-center gap-1.5">
+                  <Move className="w-3.5 h-3.5 text-[#B84A34] shrink-0" />
+                  <span className="truncate">{activeLayerItem.name}</span>
+                </p>
+                <span className="text-[10px] font-bold text-[#6B5E58] shrink-0">
+                  {Math.round(activeLayerPlacement.scale * 100)}% • z:{activeLayerPlacement.zIndex}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateLayerPlacement(activeLayerItem.itemId, (c) => ({
+                      ...c,
+                      scale: Math.max(0.55, Math.round((c.scale - 0.08) * 100) / 100),
+                    }))
+                  }
+                  title="Scale down"
+                  className="px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] text-xs font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateLayerPlacement(activeLayerItem.itemId, (c) => ({
+                      ...c,
+                      scale: Math.min(1.75, Math.round((c.scale + 0.08) * 100) / 100),
+                    }))
+                  }
+                  title="Scale up"
+                  className="px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] text-xs font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateLayerPlacement(activeLayerItem.itemId, (c) => ({
+                      ...c,
+                      zIndex: Math.min(58, c.zIndex + 5),
+                    }))
+                  }
+                  title={t.bringForward}
+                  className="px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <ArrowUp className="w-3 h-3" />
+                  <span>{t.bringForward}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateLayerPlacement(activeLayerItem.itemId, (c) => ({
+                      ...c,
+                      zIndex: Math.max(9, c.zIndex - 5),
+                    }))
+                  }
+                  title={t.tuckBehind}
+                  className="px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <ArrowDown className="w-3 h-3" />
+                  <span>{t.tuckBehind}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const anchor = CATEGORY_ANCHORS[activeLayerItem.category] || CATEGORY_ANCHORS.tops;
+                    updateLayerPlacement(activeLayerItem.itemId, () => ({
+                      x: 0,
+                      y: 0,
+                      zIndex: anchor.zIndex,
+                      scale: 1,
+                    }));
+                  }}
+                  title={t.resetPosition}
+                  className="p-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleEquipItem(activeLayerItem)}
+                  title={t.removePiece}
+                  className="p-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* RIGHT: '90s Clueless Digital Wardrobe Rail */}
+        <div className="min-w-0 p-4 sm:p-5 rounded-3xl bg-white border border-[#D8CFC4] shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-serif font-bold text-lg text-[#3C2F2F]">{t.wardrobeRailTitle}</h3>
+              <p className="text-xs text-[#6B5E58]">{t.selectFromCloset}</p>
+            </div>
+
+            {/* Non-destructive "Try Starter Pieces" toggle */}
+            <button
+              type="button"
+              onClick={() => setUseStarterPieces((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition cursor-pointer ${
+                useStarterPieces
+                  ? 'bg-[#C5A059]/20 border-[#C5A059] text-[#3C2F2F]'
+                  : 'bg-[#FAF7F2] border-[#D8CFC4] text-[#6B5E58]'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#9A6F26]" />
+              <span>{t.tryStarterPieces}</span>
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  useStarterPieces ? 'bg-emerald-600' : 'bg-[#D8CFC4]'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Category Filter Ribbon */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            {railCategories.map((c) => (
               <button
+                key={c.id}
                 type="button"
-                onClick={() => setIsPublicLookbook((v) => !v)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition cursor-pointer ${
-                  isPublicLookbook
-                    ? 'bg-[#3C2F2F] text-white border-[#3C2F2F]'
-                    : 'bg-[#FAF7F2] text-[#6B5E58] border-[#D8CFC4]'
+                onClick={() => setRailCategory(c.id)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition shrink-0 cursor-pointer min-h-[38px] ${
+                  railCategory === c.id
+                    ? 'bg-[#3C2F2F] text-[#F3DFB0]'
+                    : 'bg-[#FAF7F2] text-[#5C4D4D] border border-[#E6DDD0] hover:border-[#C5A059]'
                 }`}
               >
-                {isPublicLookbook ? <Globe className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-                <span>{isPublicLookbook ? 'Pinned to Lookbook' : 'Private Outfit'}</span>
+                {c.label}
               </button>
-            </div>
+            ))}
+          </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-bold text-[#3C2F2F] block mb-1">
-                  {t.outfitName} *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={outfitName}
-                  onChange={(e) => setOutfitName(e.target.value)}
-                  placeholder={t.outfitNamePlaceholder}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#D8CFC4] bg-[#FDFBF8] text-[#3C2F2F]"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-bold text-[#3C2F2F] block mb-1">
-                  {t.moodTarget}
-                </label>
-                <input
-                  type="text"
-                  value={moodTarget}
-                  onChange={(e) => setMoodTarget(e.target.value)}
-                  placeholder={t.moodTargetPlaceholder}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#D8CFC4] bg-[#FDFBF8] text-[#3C2F2F]"
-                />
-              </div>
-            </div>
-
-            {/* Schedule Date(s) */}
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-[#3C2F2F] flex items-center gap-1.5">
-                <CalIcon className="w-3.5 h-3.5 text-[#B84A34]" />
-                Schedule on Calendar
-              </label>
-
-              <div className="flex flex-wrap items-center gap-2">
+          {/* Wardrobe Grid */}
+          {filteredRailItems.length === 0 ? (
+            <div className="p-8 rounded-2xl bg-[#FAF7F2] border border-dashed border-[#D8CFC4] text-center space-y-2">
+              <p className="text-xs text-[#6B5E58]">{t.noItemsFound}</p>
+              {!useStarterPieces && (
                 <button
                   type="button"
-                  onClick={() => toggleDatePill(todayDate)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] ${
-                    scheduledDates.includes(todayDate)
-                      ? 'bg-[#3C2F2F] text-white'
-                      : 'bg-[#FAF7F2] text-[#3C2F2F] border border-[#D8CFC4]'
-                  }`}
+                  onClick={() => setUseStarterPieces(true)}
+                  className="px-4 py-2 rounded-xl bg-[#B84A34] text-white text-xs font-bold cursor-pointer"
                 >
-                  Today ({todayDate.slice(5)})
+                  {t.tryStarterPieces}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => toggleDatePill(tomorrowDate)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] ${
-                    scheduledDates.includes(tomorrowDate)
-                      ? 'bg-[#3C2F2F] text-white'
-                      : 'bg-[#FAF7F2] text-[#3C2F2F] border border-[#D8CFC4]'
-                  }`}
-                >
-                  Tomorrow ({tomorrowDate.slice(5)})
-                </button>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="date"
-                    value={customDateInput}
-                    onChange={(e) => setCustomDateInput(e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-[#D8CFC4] bg-[#FDFBF8] text-xs font-semibold text-[#3C2F2F]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (customDateInput && !scheduledDates.includes(customDateInput)) {
-                        setScheduledDates((prev) => [...prev, customDateInput].sort());
-                      }
-                    }}
-                    className="px-3 py-2 rounded-xl bg-[#F3EDE3] hover:bg-[#EAE2D8] border border-[#D8CFC4] text-[#3C2F2F] text-xs font-bold cursor-pointer min-h-[40px]"
-                  >
-                    + Add Date
-                  </button>
-                </div>
-              </div>
-
-              {scheduledDates.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {scheduledDates.map((d) => (
-                    <span
-                      key={d}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#B84A34]/12 text-[#B84A34] text-[11px] font-bold"
-                    >
-                      {d}
-                      <button
-                        type="button"
-                        onClick={() => toggleDatePill(d)}
-                        className="hover:text-[#3C2F2F] cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
               )}
             </div>
-
-            <div className="flex justify-end pt-2 border-t border-[#EAE2D8]">
-              <button
-                type="submit"
-                disabled={selectedItems.length === 0 || isSaving}
-                className="flex items-center gap-2 px-6 py-3 rounded-2xl bg-[#B84A34] hover:bg-[#9C3C29] text-white text-xs font-bold shadow-md transition cursor-pointer min-h-[44px] disabled:opacity-50"
-              >
-                {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                <span>{isSaving ? 'Saving...' : t.saveOutfit}</span>
-              </button>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 max-h-[540px] overflow-y-auto pr-1">
+              {filteredRailItems.map((item) => {
+                const isEquipped = equippedIds.includes(item.itemId);
+                const thumbSrc =
+                  resolvedGarmentUrls[item.itemId] || item.transparentPngUrl || item.imageUrl;
+                const isStarter = item.itemId.startsWith('starter_');
+                return (
+                  <button
+                    key={item.itemId}
+                    type="button"
+                    onClick={() => toggleEquipItem(item)}
+                    className={`group p-2.5 rounded-2xl border text-left transition cursor-pointer flex flex-col ${
+                      isEquipped
+                        ? 'border-[#B84A34] ring-2 ring-[#B84A34] bg-[#B84A34]/6'
+                        : 'border-[#E6DDD0] bg-[#FAF7F2] hover:border-[#C5A059]'
+                    }`}
+                  >
+                    <div className="relative w-full aspect-[4/5] rounded-xl bg-white overflow-hidden flex items-center justify-center p-2 mb-2 border border-[#EAE2D8]">
+                      <img
+                        src={thumbSrc}
+                        alt={item.name}
+                        className="w-full h-full object-contain group-hover:scale-105 transition duration-200"
+                      />
+                      {isEquipped && (
+                        <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#B84A34] text-white flex items-center justify-center shadow-xs">
+                          <Check className="w-3 h-3" />
+                        </span>
+                      )}
+                      {isStarter && (
+                        <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-[#3C2F2F]/85 text-[#F3DFB0] text-[9px] font-bold">
+                          Starter
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs font-bold text-[#3C2F2F] truncate">{item.name}</p>
+                    <p className="text-[10px] text-[#6B5E58] capitalize truncate">
+                      {item.category} • {item.colors[0] || 'neutral'}
+                    </p>
+                  </button>
+                );
+              })}
             </div>
-          </form>
+          )}
+
+          {/* Equipped Summary Footer */}
+          <div className="pt-3 border-t border-[#EAE2D8] flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B5E58]">
+            <span>
+              <strong className="text-[#3C2F2F]">{equippedItems.length}</strong>{' '}
+              {t.piecesEquipped}
+            </span>
+            <span>{t.dragToNudgeHint}</span>
+          </div>
         </div>
       </div>
 
-      <CameraCaptureModal
-        isOpen={isBaseCameraOpen}
-        onClose={() => setIsBaseCameraOpen(false)}
-        onCapture={(dataUrl, blob) => {
-          handleUploadBasePhoto(dataUrl, blob);
-        }}
-        title="Capture Full-Body Base Photo"
+      {/* Personalize Avatar Modal */}
+      <AvatarPersonalizeModal
+        isOpen={isPersonalizeOpen}
+        userId={userId}
+        avatarConfig={avatarConfig}
+        lang={lang}
+        onClose={() => setIsPersonalizeOpen(false)}
+        onSave={onUpdateAvatarConfig}
       />
+
+      {/* Save & Schedule Outfit Modal (with Today / Tomorrow / Mini Month Grid) */}
+      {isSaveModalOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-sm safe-modal overflow-y-auto">
+          <div className="w-full max-w-lg bg-[#FAF7F2] rounded-3xl shadow-2xl border border-[#C5A059]/40 overflow-hidden my-auto max-h-[92dvh] flex flex-col">
+            <div className="px-5 py-4 bg-[#3C2F2F] text-white flex items-center justify-between shrink-0">
+              <div>
+                <h3 className="font-serif font-bold text-lg">{t.saveAndScheduleOutfit}</h3>
+                <p className="text-[11px] text-[#F3DFB0]">{t.saveModalSubtitle}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSaveModalOpen(false)}
+                className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-white/80 hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSaveOutfitConfirm}
+              className="p-5 space-y-4 overflow-y-auto flex-1"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-[#3C2F2F] block mb-1">
+                    {t.outfitName} *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={outfitName}
+                    onChange={(e) => setOutfitName(e.target.value)}
+                    placeholder={t.outfitNamePlaceholder}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D8CFC4] bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-[#3C2F2F] block mb-1">
+                    {t.moodTarget}
+                  </label>
+                  <input
+                    type="text"
+                    value={moodTarget}
+                    onChange={(e) => setMoodTarget(e.target.value)}
+                    placeholder={t.moodTargetPlaceholder}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D8CFC4] bg-white"
+                  />
+                </div>
+              </div>
+
+              {/* Public Lookbook Toggle */}
+              <button
+                type="button"
+                onClick={() => setIsPublicLookbook((v) => !v)}
+                className="w-full p-3 rounded-2xl bg-white border border-[#D8CFC4] flex items-center justify-between cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 text-left">
+                  {isPublicLookbook ? (
+                    <Globe className="w-4 h-4 text-[#B84A34]" />
+                  ) : (
+                    <Lock className="w-4 h-4 text-[#6B5E58]" />
+                  )}
+                  <div>
+                    <p className="text-xs font-bold text-[#3C2F2F]">{t.showInPublicLookbook}</p>
+                    <p className="text-[11px] text-[#6B5E58]">
+                      {isPublicLookbook ? t.lookbookPublicDesc : t.lookbookPrivateDesc}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
+                    isPublicLookbook
+                      ? 'bg-[#B84A34] text-white'
+                      : 'bg-[#F3EDE3] text-[#6B5E58]'
+                  }`}
+                >
+                  {isPublicLookbook ? 'Public' : 'Private'}
+                </span>
+              </button>
+
+              {/* Schedule Date(s): Quick Pills + Interactive Mini Month Grid */}
+              <div className="p-4 rounded-2xl bg-white border border-[#D8CFC4] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#3C2F2F] flex items-center gap-1.5">
+                    <Calendar className="w-4 h-4 text-[#B84A34]" />
+                    <span>{t.scheduleDate}</span>
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleScheduledDate(todayStr)}
+                      className={`px-3 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer ${
+                        scheduledDates.includes(todayStr)
+                          ? 'bg-[#B84A34] text-white border-[#B84A34]'
+                          : 'bg-[#FAF7F2] text-[#3C2F2F] border-[#D8CFC4]'
+                      }`}
+                    >
+                      {t.todayLabel}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleScheduledDate(tomorrowStr)}
+                      className={`px-3 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer ${
+                        scheduledDates.includes(tomorrowStr)
+                          ? 'bg-[#B84A34] text-white border-[#B84A34]'
+                          : 'bg-[#FAF7F2] text-[#3C2F2F] border-[#D8CFC4]'
+                      }`}
+                    >
+                      {t.tomorrowLabel}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Mini Month Picker */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs font-bold text-[#3C2F2F]">
+                    <button
+                      type="button"
+                      onClick={() => setPickerMonthDate(new Date(pYear, pMonth - 1, 1))}
+                      className="w-8 h-8 rounded-lg border border-[#D8CFC4] flex items-center justify-center cursor-pointer"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <span>
+                      {pickerMonthDate.toLocaleDateString(lang, {
+                        month: 'long',
+                        year: 'numeric',
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPickerMonthDate(new Date(pYear, pMonth + 1, 1))}
+                      className="w-8 h-8 rounded-lg border border-[#D8CFC4] flex items-center justify-center cursor-pointer"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-[#6B5E58]">
+                    {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, idx) => (
+                      <span key={idx}>{d}</span>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-7 gap-1">
+                    {Array.from({ length: pFirstDay }).map((_, i) => (
+                      <div key={`pad-${i}`} className="h-8" />
+                    ))}
+                    {Array.from({ length: pDaysInMonth }).map((_, i) => {
+                      const day = i + 1;
+                      const dStr = `${pYear}-${String(pMonth + 1).padStart(2, '0')}-${String(
+                        day
+                      ).padStart(2, '0')}`;
+                      const picked = scheduledDates.includes(dStr);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() => toggleScheduledDate(dStr)}
+                          className={`h-8 rounded-lg text-xs font-bold transition cursor-pointer ${
+                            picked
+                              ? 'bg-[#B84A34] text-white shadow-xs'
+                              : dStr === todayStr
+                              ? 'border border-[#3C2F2F] text-[#3C2F2F] bg-[#FAF7F2]'
+                              : 'hover:bg-[#F3EDE3] text-[#3C2F2F]'
+                          }`}
+                        >
+                          {day}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {scheduledDates.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-2 border-t border-[#EAE2D8]">
+                    {scheduledDates.map((d) => (
+                      <span
+                        key={d}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#3C2F2F] text-[#F3DFB0] text-[10px] font-bold"
+                      >
+                        {d}
+                        <button
+                          type="button"
+                          onClick={() => toggleScheduledDate(d)}
+                          className="hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsSaveModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl border border-[#D8CFC4] text-xs font-bold text-[#3C2F2F] cursor-pointer min-h-[44px]"
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSaving}
+                  className="px-5 py-2.5 rounded-xl bg-[#B84A34] hover:bg-[#9C3C29] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer min-h-[44px] disabled:opacity-50"
+                >
+                  {isSaving ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Check className="w-4 h-4" />
+                  )}
+                  <span>{t.saveOutfit}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

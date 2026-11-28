@@ -12,7 +12,12 @@ export const PatchNotesModal: React.FC<Props> = ({ isOpen, onClose }) => {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center safe-modal bg-black/65 backdrop-blur-sm animate-in fade-in duration-200">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="MEFE Patch Notes"
+      className="fixed inset-0 z-50 flex items-center justify-center safe-modal bg-black/65 backdrop-blur-sm animate-in fade-in duration-200"
+    >
       <div className="relative w-full max-w-2xl max-h-[88dvh] bg-[#FAF7F2] text-[#3C2F2F] rounded-3xl overflow-hidden shadow-2xl flex flex-col border border-[#C5A059]/40">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E6DDD0] bg-[#3C2F2F] text-white shrink-0">

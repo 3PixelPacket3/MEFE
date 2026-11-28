@@ -82,6 +82,15 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(() =>
     isFirebaseConfigured() ? null : storage.getSessionUser()
   );
+  const [guestLanguage, setGuestLanguage] = useState<Language>(() => {
+    try {
+      const saved = localStorage.getItem('mefe_ui_lang');
+      if (saved === 'en' || saved === 'fr' || saved === 'es') return saved;
+    } catch {
+      // ignore
+    }
+    return 'en';
+  });
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [viewingProfileUser, setViewingProfileUser] = useState<User | null>(null);
@@ -357,9 +366,33 @@ export default function App() {
   if (!currentUser) {
     return (
       <AuthScreen
+        language={guestLanguage}
+        onLanguageChange={(nextLang) => {
+          setGuestLanguage(nextLang);
+          changeLanguage(nextLang);
+          try {
+            localStorage.setItem('mefe_ui_lang', nextLang);
+          } catch {
+            // ignore
+          }
+        }}
         onAuthenticated={(authedUser) => {
-          setCurrentUser(authedUser);
-          hydrateLocalCollections(authedUser.uid);
+          const syncedUser =
+            guestLanguage !== authedUser.settings.appearance.language &&
+            !authedUser.onboardingCompleted
+              ? storage.updateUserProfile({
+                  ...authedUser,
+                  settings: {
+                    ...authedUser.settings,
+                    appearance: {
+                      ...authedUser.settings.appearance,
+                      language: guestLanguage,
+                    },
+                  },
+                })
+              : authedUser;
+          setCurrentUser(syncedUser);
+          hydrateLocalCollections(syncedUser.uid);
         }}
         onOpenPublicRoute={handleOpenPublicRoute}
       />
@@ -412,7 +445,7 @@ export default function App() {
           <div className="flex items-center gap-2 min-w-0">
             <Mail className="w-4 h-4 text-[#C5A059] shrink-0" />
             <span className="truncate">
-              Please verify <strong>{currentUser.email}</strong> to secure your MEFE account.
+              {t.verifyEmailPrefix} <strong>{currentUser.email}</strong> {t.verifyEmailSuffix}
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -428,7 +461,7 @@ export default function App() {
               }}
               className="px-3 py-1 rounded-lg bg-[#B84A34] hover:bg-[#9C3C29] text-white text-[11px] font-bold cursor-pointer"
             >
-              Resend Email
+              {t.resendEmailBtn}
             </button>
             <button
               type="button"
@@ -556,6 +589,7 @@ export default function App() {
               onShopSimilar={(q, item) => handleOpenShopSimilar(q, item)}
               userId={currentUser.uid}
               currency={currency}
+              reducedMotion={currentUser.settings.appearance.reducedMotion}
               lang={language}
             />
           )}
@@ -741,6 +775,25 @@ export default function App() {
               onOpenSettings={() => setActiveTab('settings')}
               onSignOut={handleSignOut}
               language={language}
+              onLanguageChange={(nextLang) => {
+                setGuestLanguage(nextLang);
+                changeLanguage(nextLang);
+                try {
+                  localStorage.setItem('mefe_ui_lang', nextLang);
+                } catch {
+                  // ignore
+                }
+                handleUpdateUser({
+                  ...currentUser,
+                  settings: {
+                    ...currentUser.settings,
+                    appearance: {
+                      ...currentUser.settings.appearance,
+                      language: nextLang,
+                    },
+                  },
+                });
+              }}
               onOpenLegal={(tab) => {
                 setLegalTab(tab);
                 setIsLegalOpen(true);
@@ -758,6 +811,7 @@ export default function App() {
         currentUser={currentUser}
         notifications={notifications}
         followRequests={followRequests}
+        lang={language}
         onMarkAllRead={() => {
           storage.markAllNotificationsRead(currentUser.uid);
           setNotifications(storage.getNotifications(currentUser.uid));

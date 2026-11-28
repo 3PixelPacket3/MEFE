@@ -1,47 +1,62 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { MefeSymbol } from '../MefeSymbol';
+import { translations, Language } from '../../i18n/translations';
 
 interface Props {
   onComplete?: () => void;
-  forcePlay?: boolean;
+  reducedMotion?: boolean;
+  /** Increment this counter to replay the closet entrance on demand */
+  replayKey?: number;
+  lang?: Language;
 }
 
-const SESSION_KEY = 'mefe_closet_doors_shown_v2';
+const SESSION_KEY = 'mefe_closet_doors_shown_v22';
 
-export const ClosetDoorsIntro: React.FC<Props> = ({ onComplete, forcePlay = false }) => {
+export const ClosetDoorsIntro: React.FC<Props> = ({
+  onComplete,
+  reducedMotion = false,
+  replayKey = 0,
+  lang = 'en',
+}) => {
   const [visible, setVisible] = useState(false);
   const [opening, setOpening] = useState(false);
+  const t = translations[lang] || translations.en;
+
+  const doorsUrl = `${import.meta.env.BASE_URL}assets/studio2d/closet_doors.jpg`;
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReducedMotion) {
+    const prefersReduced =
+      reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
       if (onComplete) onComplete();
       return;
     }
 
+    const isManualReplay = replayKey > 0;
     const alreadyShown = sessionStorage.getItem(SESSION_KEY) === 'true';
-    if (!forcePlay && alreadyShown) {
+    if (!isManualReplay && alreadyShown) {
       if (onComplete) onComplete();
       return;
     }
 
     sessionStorage.setItem(SESSION_KEY, 'true');
     setVisible(true);
+    setOpening(false);
 
-    const openTimer = setTimeout(() => setOpening(true), 120);
-    const doneTimer = setTimeout(() => {
+    // Display closed doors briefly (250ms), then swing smoothly outward (900ms)
+    const openTimer = window.setTimeout(() => setOpening(true), 250);
+    const doneTimer = window.setTimeout(() => {
       setVisible(false);
       if (onComplete) onComplete();
-    }, 1050);
+    }, 1220);
 
     return () => {
-      clearTimeout(openTimer);
-      clearTimeout(doneTimer);
+      window.clearTimeout(openTimer);
+      window.clearTimeout(doneTimer);
     };
-  }, [forcePlay, onComplete]);
+  }, [replayKey, reducedMotion, onComplete]);
 
   return (
     <AnimatePresence>
@@ -51,47 +66,57 @@ export const ClosetDoorsIntro: React.FC<Props> = ({ onComplete, forcePlay = fals
           exit={{ opacity: 0 }}
           transition={{ duration: 0.25 }}
           className="fixed inset-0 z-[70] closet-perspective overflow-hidden flex pointer-events-auto"
+          style={{ perspective: '1400px' }}
           aria-label="Opening MEFE Closet Doors"
         >
-          {/* Left Walnut & Brushed Gold Door */}
+          {/* Warm interior glow fading away as the doors reveal the studio stage */}
+          <motion.div
+            initial={{ opacity: 0.85 }}
+            animate={{ opacity: opening ? 0 : 0.85 }}
+            transition={{ duration: 0.85, ease: [0.22, 1, 0.36, 1] }}
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 45%, rgba(243, 223, 176, 0.55) 0%, rgba(197, 160, 89, 0.18) 45%, rgba(27, 22, 21, 0.65) 100%)',
+            }}
+          />
+
+          {/* Left Door Panel (exact 0% - 50% vertical seam split) */}
           <motion.div
             initial={{ rotateY: 0 }}
-            animate={{ rotateY: opening ? -104 : 0 }}
+            animate={{ rotateY: opening ? -105 : 0 }}
             transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
-            className="closet-door-left w-1/2 h-full relative bg-gradient-to-br from-[#4D372B] via-[#3C2F2F] to-[#261B16] border-r-2 border-[#C5A059] shadow-2xl flex items-center justify-end overflow-hidden"
+            className="closet-door-left w-1/2 h-full relative shadow-2xl overflow-hidden border-r border-[#C5A059]/60"
+            style={{
+              transformOrigin: 'left center',
+              backgroundImage: `url("${doorsUrl}")`,
+              backgroundSize: '200% 100%',
+              backgroundPosition: '0% center',
+              backgroundRepeat: 'no-repeat',
+              backgroundColor: '#2E1F18',
+              backfaceVisibility: 'hidden',
+            }}
           >
-            {/* Inset walnut molding */}
-            <div className="absolute inset-6 sm:inset-10 border border-[#C5A059]/40 rounded-2xl pointer-events-none" />
-            <div className="absolute inset-9 sm:inset-14 border border-[#C5A059]/20 rounded-xl pointer-events-none" />
-            {/* Brushed gold handle */}
-            <div className="mr-4 sm:mr-7 w-2.5 h-20 rounded-full bg-gradient-to-b from-[#F3DFB0] via-[#C5A059] to-[#8E6B32] shadow-lg" />
+            <div className="absolute inset-y-0 right-0 w-3 bg-gradient-to-l from-black/35 to-transparent pointer-events-none" />
           </motion.div>
 
-          {/* Right Walnut & Brushed Gold Door */}
+          {/* Right Door Panel (exact 50% - 100% vertical seam split) */}
           <motion.div
             initial={{ rotateY: 0 }}
-            animate={{ rotateY: opening ? 104 : 0 }}
+            animate={{ rotateY: opening ? 105 : 0 }}
             transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
-            className="closet-door-right w-1/2 h-full relative bg-gradient-to-bl from-[#4D372B] via-[#3C2F2F] to-[#261B16] border-l-2 border-[#C5A059] shadow-2xl flex items-center justify-start overflow-hidden"
+            className="closet-door-right w-1/2 h-full relative shadow-2xl overflow-hidden border-l border-[#C5A059]/60"
+            style={{
+              transformOrigin: 'right center',
+              backgroundImage: `url("${doorsUrl}")`,
+              backgroundSize: '200% 100%',
+              backgroundPosition: '100% center',
+              backgroundRepeat: 'no-repeat',
+              backgroundColor: '#2E1F18',
+              backfaceVisibility: 'hidden',
+            }}
           >
-            <div className="absolute inset-6 sm:inset-10 border border-[#C5A059]/40 rounded-2xl pointer-events-none" />
-            <div className="absolute inset-9 sm:inset-14 border border-[#C5A059]/20 rounded-xl pointer-events-none" />
-            <div className="ml-4 sm:ml-7 w-2.5 h-20 rounded-full bg-gradient-to-b from-[#F3DFB0] via-[#C5A059] to-[#8E6B32] shadow-lg" />
-          </motion.div>
-
-          {/* Center Coat-Hanger MEFE Crest fading as doors split */}
-          <motion.div
-            initial={{ opacity: 1, scale: 1 }}
-            animate={{ opacity: opening ? 0 : 1, scale: opening ? 1.12 : 1 }}
-            transition={{ duration: 0.45 }}
-            className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none"
-          >
-            <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-[#FAF7F2] border-2 border-[#C5A059] shadow-2xl overflow-hidden flex items-center justify-center p-1">
-              <MefeSymbol className="w-full h-full rounded-full" variant="logo" />
-            </div>
-            <p className="mt-3 font-serif italic text-sm text-[#F3DFB0] tracking-wide">
-              Pick the feeling first.
-            </p>
+            <div className="absolute inset-y-0 left-0 w-3 bg-gradient-to-r from-black/35 to-transparent pointer-events-none" />
           </motion.div>
 
           {/* Accessible Skip Button */}
@@ -101,9 +126,9 @@ export const ClosetDoorsIntro: React.FC<Props> = ({ onComplete, forcePlay = fals
               setVisible(false);
               if (onComplete) onComplete();
             }}
-            className="absolute bottom-6 right-6 z-10 px-3.5 py-2 rounded-full bg-black/50 text-[#FAF7F2] text-xs font-semibold hover:bg-black/70 transition cursor-pointer"
+            className="absolute bottom-6 right-6 z-20 px-4 py-2 rounded-full bg-black/60 text-[#FAF7F2] text-xs font-bold hover:bg-black/80 transition cursor-pointer backdrop-blur-xs border border-[#C5A059]/40"
           >
-            Skip
+            {t.skip}
           </button>
         </motion.div>
       )}

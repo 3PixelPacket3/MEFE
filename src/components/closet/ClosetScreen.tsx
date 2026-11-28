@@ -13,6 +13,7 @@ import {
 import { ClosetItem, CurrencyCode } from '../../types';
 import { translations, Language } from '../../i18n/translations';
 import { ClosetItemModal } from './ClosetItemModal';
+import { ClosetDoorsIntro } from './ClosetDoorsIntro';
 
 interface Props {
   items: ClosetItem[];
@@ -23,6 +24,7 @@ interface Props {
   onShopSimilar: (query: string, item?: ClosetItem) => void;
   userId: string;
   currency: CurrencyCode;
+  reducedMotion?: boolean;
   lang: Language;
 }
 
@@ -35,6 +37,7 @@ export const ClosetScreen: React.FC<Props> = ({
   onShopSimilar,
   userId,
   currency,
+  reducedMotion = false,
   lang,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -90,14 +93,15 @@ export const ClosetScreen: React.FC<Props> = ({
 
   return (
     <div className="space-y-6 pb-8">
+      <ClosetDoorsIntro reducedMotion={reducedMotion} lang={lang} />
       {/* Top Action Bar */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <h2 className="font-serif font-extrabold text-2xl sm:text-3xl text-[#3C2F2F] tracking-tight">
             {t.navCloset}
           </h2>
-          <p className="text-xs sm:text-sm text-[#6E5E5E]">
-            Curate, edit, and tag every piece by the feeling it supports.
+          <p className="text-xs sm:text-sm text-[#6B5E58]">
+            {t.closetSubtitle}
           </p>
         </div>
 

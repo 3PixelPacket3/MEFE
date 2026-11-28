@@ -11,9 +11,9 @@ import {
 import { ClothingCategory, ClosetItem, CurrencyCode, FitMode, GarmentCut } from '../../types';
 import { translations, Language } from '../../i18n/translations';
 import { CameraCaptureModal } from '../camera/CameraCaptureModal';
+import { PhotoCutoutModal } from './PhotoCutoutModal';
 import {
   compressImageToWebP,
-  removeImageBackgroundClient,
   uploadImageToStorage,
   deleteStorageFileByPath,
 } from '../../utils/imageUtils';
@@ -64,7 +64,7 @@ export const ClosetItemModal: React.FC<Props> = ({
   const [purchasePrice, setPurchasePrice] = useState('');
 
   const [isCameraOpen, setIsCameraOpen] = useState(false);
-  const [isRemovingBg, setIsRemovingBg] = useState(false);
+  const [isCutoutOpen, setIsCutoutOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
@@ -147,20 +147,9 @@ export const ClosetItemModal: React.FC<Props> = ({
     }
   };
 
-  const handleRemoveBackground = async () => {
+  const handleOpenCutoutEditor = () => {
     if (!imageUrl) return;
-    setIsRemovingBg(true);
-    setStatusNote(null);
-    try {
-      const cutout = await removeImageBackgroundClient(imageUrl);
-      setTransparentPngUrl(cutout.dataUrl);
-      setPendingTransparentBlob(cutout.blob);
-      setStatusNote('Transparent cutout ready for Outfit Studio layering.');
-    } catch {
-      setStatusNote('Cutout works best on photos uploaded from Camera or Camera Roll.');
-    } finally {
-      setIsRemovingBg(false);
-    }
+    setIsCutoutOpen(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -312,16 +301,11 @@ export const ClosetItemModal: React.FC<Props> = ({
               {imageUrl && (
                 <button
                   type="button"
-                  onClick={handleRemoveBackground}
-                  disabled={isRemovingBg}
-                  className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#3C2F2F] text-white hover:bg-[#261E1D] text-xs font-bold transition cursor-pointer min-h-[44px] disabled:opacity-60"
+                  onClick={handleOpenCutoutEditor}
+                  className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#3C2F2F] text-white hover:bg-[#261E1D] text-xs font-bold transition cursor-pointer min-h-[44px]"
                 >
-                  {isRemovingBg ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Scissors className="w-3.5 h-3.5" />
-                  )}
-                  <span>{transparentPngUrl ? 'Re-Cut Background' : 'Remove Background'}</span>
+                  <Scissors className="w-3.5 h-3.5" />
+                  <span>{transparentPngUrl ? t.editCutout : t.removeBackground}</span>
                 </button>
               )}
 
@@ -524,6 +508,21 @@ export const ClosetItemModal: React.FC<Props> = ({
           setTransparentPngUrl(null);
         }}
         title="Snap Closet Piece"
+      />
+
+      <PhotoCutoutModal
+        isOpen={isCutoutOpen}
+        sourceUrl={imageUrl}
+        title={t.cutoutEditorTitle}
+        trimOutput={true}
+        autoCleanOnOpen={!transparentPngUrl}
+        lang={lang}
+        onClose={() => setIsCutoutOpen(false)}
+        onSave={({ dataUrl, blob }) => {
+          setTransparentPngUrl(dataUrl);
+          setPendingTransparentBlob(blob);
+          setStatusNote('Transparent cutout ready for Outfit Studio layering.');
+        }}
       />
     </div>
   );

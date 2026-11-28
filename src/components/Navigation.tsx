@@ -103,7 +103,7 @@ export const Navigation: React.FC<Props> = ({ activeTab, onTabChange, language }
       <aside className="hidden lg:flex flex-col w-64 border-r border-[#E6DDD0] bg-[#FAF7F2] p-5 shrink-0 min-h-[calc(100dvh-65px)]">
         <div className="mb-6">
           <p className="text-[11px] font-bold uppercase tracking-wider text-[#6B5E58] px-3 mb-2">
-            Wardrobe Studio
+            {t.wardrobeStudio}
           </p>
           <nav className="space-y-1.5">
             {fullNavItems.map((item) => {
@@ -134,18 +134,18 @@ export const Navigation: React.FC<Props> = ({ activeTab, onTabChange, language }
             <div className="flex items-center gap-2 mb-1.5">
               <Sparkles className="w-4 h-4 text-[#C5A059]" />
               <span className="text-xs font-bold uppercase tracking-wider text-[#F3DFB0]">
-                Daily Alignment
+                {t.dailyAlignment}
               </span>
             </div>
             <p className="text-xs text-[#E6DDD0] mb-3 leading-relaxed">
-              Pick the feeling first, dress for it, and log how your look supported your day.
+              {t.dailyAlignmentDesc}
             </p>
             <button
               type="button"
               onClick={() => onTabChange('journal')}
               className="w-full py-2.5 rounded-xl bg-[#B84A34] hover:bg-[#9C3C29] text-white text-xs font-bold transition shadow-sm cursor-pointer min-h-[42px]"
             >
-              Log Today’s Mood
+              {t.logTodaysMood}
             </button>
           </div>
         )}

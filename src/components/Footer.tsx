@@ -1,6 +1,6 @@
 import React from 'react';
 import { Heart, ShieldCheck, FileText, Users, History, Trash2 } from 'lucide-react';
-import { Language } from '../i18n/translations';
+import { Language, translations } from '../i18n/translations';
 import { MefeSymbol } from './MefeSymbol';
 import { LegalTab } from './legal/LegalModal';
 import { isNativePlatform } from '../utils/platform';
@@ -14,6 +14,7 @@ interface Props {
 }
 
 export const Footer: React.FC<Props> = ({
+  lang,
   onOpenLegal,
   onOpenPatchNotes,
   onOpenPublicRoute,
@@ -21,6 +22,7 @@ export const Footer: React.FC<Props> = ({
   // Hide web footer automatically inside native Capacitor iOS / Android builds
   if (isNativePlatform()) return null;
 
+  const t = translations[lang] || translations.en;
   const currentYear = new Date().getFullYear();
 
   return (
@@ -35,11 +37,11 @@ export const Footer: React.FC<Props> = ({
               MEFE
             </span>
             <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#C5A059]/20 text-[#3C2F2F] font-bold">
-              Pick the Feeling First
+              {t.tagline}
             </span>
           </div>
-          <p className="text-[11px] text-[#6E5E5E] max-w-sm leading-relaxed">
-            Mindful personal wardrobe, Avatar Studio, visual calendar, and daily emotional alignment.
+          <p className="text-[11px] text-[#6B5E58] max-w-sm leading-relaxed">
+            {t.footerDesc}
           </p>
         </div>
 
@@ -50,7 +52,7 @@ export const Footer: React.FC<Props> = ({
             className="flex items-center gap-1 hover:text-[#B84A34] transition py-1 cursor-pointer"
           >
             <ShieldCheck className="w-3.5 h-3.5 text-[#B84A34]" />
-            <span>Privacy</span>
+            <span>{t.privacyLabel}</span>
           </button>
 
           <button
@@ -58,8 +60,8 @@ export const Footer: React.FC<Props> = ({
             onClick={() => (onOpenLegal ? onOpenLegal('terms') : onOpenPublicRoute?.('terms'))}
             className="flex items-center gap-1 hover:text-[#B84A34] transition py-1 cursor-pointer"
           >
-            <FileText className="w-3.5 h-3.5 text-[#7A6A6A]" />
-            <span>Terms</span>
+            <FileText className="w-3.5 h-3.5 text-[#6B5E58]" />
+            <span>{t.termsLabel}</span>
           </button>
 
           <button
@@ -71,8 +73,8 @@ export const Footer: React.FC<Props> = ({
             }
             className="flex items-center gap-1 hover:text-[#B84A34] transition py-1 cursor-pointer"
           >
-            <Users className="w-3.5 h-3.5 text-[#7A6A6A]" />
-            <span>Guidelines</span>
+            <Users className="w-3.5 h-3.5 text-[#6B5E58]" />
+            <span>{t.guidelinesLabel}</span>
           </button>
 
           <button
@@ -80,8 +82,8 @@ export const Footer: React.FC<Props> = ({
             onClick={() => onOpenPublicRoute?.('delete-account')}
             className="flex items-center gap-1 hover:text-rose-700 transition py-1 cursor-pointer"
           >
-            <Trash2 className="w-3.5 h-3.5 text-[#7A6A6A]" />
-            <span>Delete Account</span>
+            <Trash2 className="w-3.5 h-3.5 text-[#6B5E58]" />
+            <span>{t.deleteAccountLabel}</span>
           </button>
 
           {/* Unobtrusive Patch Notes Trigger */}
@@ -90,19 +92,20 @@ export const Footer: React.FC<Props> = ({
               type="button"
               onClick={onOpenPatchNotes}
               className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/80 hover:bg-white border border-[#C5A059]/40 text-[#3C2F2F] hover:text-[#B84A34] transition cursor-pointer"
-              title="View MEFE Release History & Patch Notes"
+              title={t.patchNotesTitle}
             >
-              <History className="w-3 h-3 text-[#C5A059]" />
-              <span>Patch Notes ({PATCH_NOTES[0]?.version})</span>
+              <History className="w-3 h-3 text-[#9A6F26]" />
+              <span>{t.patchNotesShort} ({PATCH_NOTES[0]?.version})</span>
             </button>
           )}
         </div>
       </div>
 
-      <div className="max-w-6xl mx-auto mt-5 pt-4 border-t border-[#E6DDD0] flex flex-col sm:flex-row items-center justify-between text-[11px] text-[#7A6A6A] gap-2">
-        <p>© {currentYear} MEFE. All rights reserved.</p>
-        <p className="flex items-center gap-1">
-          Designed with <Heart className="w-3 h-3 text-[#B84A34] fill-current" /> for intentional daily style
+      <div className="max-w-6xl mx-auto mt-5 pt-4 border-t border-[#E6DDD0] flex flex-col sm:flex-row items-center justify-between text-[11px] text-[#6B5E58] gap-2">
+        <p>© {currentYear} MEFE. {t.footerRights}</p>
+        <p className="flex items-center gap-1.5">
+          <Heart className="w-3 h-3 text-[#B84A34] fill-[#B84A34] shrink-0" />
+          <span>{t.footerCrafted}</span>
         </p>
       </div>
     </footer>

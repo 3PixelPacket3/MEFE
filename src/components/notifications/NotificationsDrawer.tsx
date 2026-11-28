@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { NotificationItem, FollowRequestRecord, User } from '../../types';
 import { storage } from '../../services/storageService';
+import { Language, translations } from '../../i18n/translations';
 
 interface Props {
   isOpen: boolean;
@@ -18,6 +19,7 @@ interface Props {
   currentUser: User;
   notifications: NotificationItem[];
   followRequests: FollowRequestRecord[];
+  lang?: Language;
   onMarkAllRead: () => void;
   onMarkOneRead: (notificationId: string) => void;
   onAcceptRequest: (req: FollowRequestRecord) => void;
@@ -30,6 +32,7 @@ export const NotificationsDrawer: React.FC<Props> = ({
   onClose,
   notifications,
   followRequests,
+  lang = 'en',
   onMarkAllRead,
   onMarkOneRead,
   onAcceptRequest,
@@ -38,6 +41,7 @@ export const NotificationsDrawer: React.FC<Props> = ({
 }) => {
   if (!isOpen) return null;
 
+  const t = translations[lang] || translations.en;
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
   const openActor = (uid: string) => {
@@ -77,9 +81,9 @@ export const NotificationsDrawer: React.FC<Props> = ({
               <Bell className="w-5 h-5 text-white" />
             </div>
             <div>
-              <h2 className="font-serif font-bold text-lg leading-tight">Notifications</h2>
+              <h2 className="font-serif font-bold text-lg leading-tight">{t.notificationsTitle}</h2>
               <p className="text-xs text-[#E6DDD0]">
-                {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
+                {unreadCount > 0 ? `${unreadCount}` : t.allCaughtUp}
               </p>
             </div>
           </div>
@@ -91,7 +95,7 @@ export const NotificationsDrawer: React.FC<Props> = ({
                 onClick={onMarkAllRead}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold cursor-pointer"
               >
-                <CheckCheck className="w-3.5 h-3.5" /> Mark all read
+                <CheckCheck className="w-3.5 h-3.5" /> {t.markAllRead}
               </button>
             )}
             <button

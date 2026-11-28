@@ -24,13 +24,21 @@ import {
 import { MefeSymbol } from '../MefeSymbol';
 import { getDailyMefeQuote } from '../../data/mefeQuotes';
 import { PublicRouteSlug } from '../legal/PublicCompliancePage';
+import { Language, translations } from '../../i18n/translations';
 
 interface Props {
+  language: Language;
+  onLanguageChange: (lang: Language) => void;
   onAuthenticated: (user: User) => void;
   onOpenPublicRoute: (slug: PublicRouteSlug) => void;
 }
 
-export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onOpenPublicRoute }) => {
+export const AuthScreen: React.FC<Props> = ({
+  language,
+  onLanguageChange,
+  onAuthenticated,
+  onOpenPublicRoute,
+}) => {
   const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>('signin');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
@@ -42,7 +50,8 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onOpenPublicRoute
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   const strength = validatePasswordStrength(password);
-  const dailyQuote = getDailyMefeQuote('en');
+  const dailyQuote = getDailyMefeQuote(language);
+  const t = translations[language] || translations.en;
 
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -200,7 +209,27 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onOpenPublicRoute
       </div>
 
       {/* Right Authentication Form Panel */}
-      <div className="flex flex-col justify-center items-center p-6 sm:p-10 safe-pt safe-pb">
+      <div className="flex flex-col justify-center items-center p-6 sm:p-10 safe-pt safe-pb relative">
+        {/* Top-Right Multi-Language Selector */}
+        <div className="w-full max-w-md flex justify-end mb-3">
+          <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white border border-[#D8CFC4]">
+            {(['en', 'fr', 'es'] as Language[]).map((code) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => onLanguageChange(code)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold uppercase transition cursor-pointer ${
+                  language === code
+                    ? 'bg-[#B84A34] text-white'
+                    : 'text-[#5C4D4D] hover:text-[#3C2F2F]'
+                }`}
+              >
+                {code}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="w-full max-w-md space-y-6">
           {/* Mobile Logo Header */}
           <div className="flex flex-col items-center text-center lg:items-start lg:text-left">
@@ -209,17 +238,13 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onOpenPublicRoute
             </div>
             <h2 className="font-serif font-extrabold text-2xl sm:text-3xl text-[#3C2F2F] tracking-tight">
               {mode === 'signin'
-                ? 'Welcome back to MEFE'
+                ? t.signIn
                 : mode === 'signup'
-                ? 'Create your MEFE account'
-                : 'Reset your password'}
+                ? t.createAccount
+                : t.forgotPassword}
             </h2>
             <p className="text-xs sm:text-sm text-[#6B5E58] mt-1">
-              {mode === 'signin'
-                ? 'Sign in to access your private wardrobe, calendar, and style community.'
-                : mode === 'signup'
-                ? 'Start curating your closet and dressing with intention.'
-                : 'Enter your account email and we will send a password reset link.'}
+              {t.tagline}
             </p>
           </div>
 
@@ -236,7 +261,7 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onOpenPublicRoute
                     <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
                       <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z" />
                     </svg>
-                    <span>Continue with Apple</span>
+                    <span>{t.continueWithApple}</span>
                   </button>
 
                   <button
@@ -251,7 +276,7 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onOpenPublicRoute
                       <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
                       <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
                     </svg>
-                    <span>Continue with Google</span>
+                    <span>{t.continueWithGoogle}</span>
                   </button>
                 </div>
 

@@ -9,6 +9,7 @@ import {
   FileText,
   Flame,
   LogOut,
+  Globe,
 } from 'lucide-react';
 import { User } from '../../types';
 import { translations, Language } from '../../i18n/translations';
@@ -26,6 +27,7 @@ interface Props {
   onOpenSettings: () => void;
   onSignOut: () => void;
   language: Language;
+  onLanguageChange: (lang: Language) => void;
   onOpenLegal: (tab: LegalTab) => void;
   onOpenPatchNotes: () => void;
 }
@@ -41,6 +43,7 @@ export const MenuScreen: React.FC<Props> = ({
   onOpenSettings,
   onSignOut,
   language,
+  onLanguageChange,
   onOpenLegal,
   onOpenPatchNotes,
 }) => {
@@ -52,9 +55,7 @@ export const MenuScreen: React.FC<Props> = ({
         <h2 className="font-serif font-extrabold text-2xl sm:text-3xl text-[#3C2F2F] tracking-tight">
           {t.navMenu}
         </h2>
-        <p className="text-xs sm:text-sm text-[#6B5E58]">
-          Your profile, insights, settings, privacy controls, and release history.
-        </p>
+        <p className="text-xs sm:text-sm text-[#6B5E58]">{t.menuSubtitle}</p>
       </div>
 
       {/* Own Social Profile Card */}
@@ -90,14 +91,14 @@ export const MenuScreen: React.FC<Props> = ({
               @{user.username || user.displayNameLower}
             </p>
             <p className="text-[11px] font-bold text-[#B84A34] mt-0.5">
-              {user.followersCount} Followers • {user.followingCount} Following • View Profile
+              {user.followersCount} {t.followersLabel} • {user.followingCount} {t.followingLabel} • {t.viewProfile}
             </p>
           </div>
         </div>
         <ChevronRight className="w-5 h-5 text-[#6B5E58] group-hover:translate-x-1 transition shrink-0" />
       </button>
 
-      {/* Real-Data Insights Card (zero hardcoded metrics) */}
+      {/* Real-Data Insights Card */}
       <button
         type="button"
         onClick={onNavigateToInsights}
@@ -110,7 +111,7 @@ export const MenuScreen: React.FC<Props> = ({
             </div>
             <div>
               <span className="text-[10px] uppercase font-bold tracking-widest text-[#F3DFB0]">
-                Wardrobe Telemetry
+                MEFE
               </span>
               <h3 className="font-serif font-extrabold text-lg text-white">{t.navInsights}</h3>
             </div>
@@ -120,11 +121,11 @@ export const MenuScreen: React.FC<Props> = ({
         <div className="mt-3 pt-3 border-t border-white/20 flex items-center justify-between text-xs">
           <span className="flex items-center gap-2">
             <span>
-              <strong>{closetCount}</strong> Closet Pieces
+              <strong>{closetCount}</strong> {t.navCloset}
             </span>
             <span>•</span>
             <span>
-              <strong>{loggedCheckInsCount}</strong> Check-Ins
+              <strong>{loggedCheckInsCount}</strong> {t.navJournal}
             </span>
             {user.settings.privacy.showDailyStreak && user.streakCount > 0 && (
               <>
@@ -136,7 +137,7 @@ export const MenuScreen: React.FC<Props> = ({
               </>
             )}
           </span>
-          <span className="font-bold underline text-[#F3DFB0]">Open →</span>
+          <span className="font-bold underline text-[#F3DFB0]">→</span>
         </div>
       </button>
 
@@ -152,8 +153,8 @@ export const MenuScreen: React.FC<Props> = ({
               <Settings className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-sm text-[#3C2F2F]">Settings</h3>
-              <p className="text-[11px] text-[#6B5E58]">Theme, privacy & security</p>
+              <h3 className="font-bold text-sm text-[#3C2F2F]">{t.settings}</h3>
+              <p className="text-[11px] text-[#6B5E58]">{t.settingsSubtitle}</p>
             </div>
           </div>
           <ChevronRight className="w-4 h-4 text-[#6B5E58]" />
@@ -169,16 +170,45 @@ export const MenuScreen: React.FC<Props> = ({
               <ShoppingBag className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-sm text-[#3C2F2F]">Shop Similar</h3>
-              <p className="text-[11px] text-[#6B5E58]">Partner store finder</p>
+              <h3 className="font-bold text-sm text-[#3C2F2F]">{t.shopSimilar}</h3>
+              <p className="text-[11px] text-[#6B5E58]">{t.shopSimilarSubtitle}</p>
             </div>
           </div>
           <ChevronRight className="w-4 h-4 text-[#6B5E58]" />
         </button>
       </div>
 
-      {/* Patch Notes & Legal */}
-      <div className="p-4 rounded-3xl bg-white border border-[#D8CFC4] space-y-2">
+      {/* Quick Multi-Language Switcher + Patch Notes & Legal */}
+      <div className="p-4 rounded-3xl bg-white border border-[#D8CFC4] space-y-2.5">
+        <div className="flex items-center justify-between p-2.5 rounded-2xl bg-[#FAF7F2] border border-[#EAE2D8]">
+          <span className="text-xs font-bold text-[#3C2F2F] flex items-center gap-2">
+            <Globe className="w-4 h-4 text-[#B84A34]" />
+            <span>{t.languageLabel}</span>
+          </span>
+          <div className="flex items-center gap-1">
+            {(
+              [
+                { id: 'en', label: 'EN' },
+                { id: 'fr', label: 'FR' },
+                { id: 'es', label: 'ES' },
+              ] as Array<{ id: Language; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onLanguageChange(opt.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  language === opt.id
+                    ? 'bg-[#B84A34] text-white shadow-xs'
+                    : 'bg-white text-[#3C2F2F] border border-[#D8CFC4] hover:border-[#C5A059]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <button
           type="button"
           onClick={onOpenPatchNotes}
@@ -189,9 +219,9 @@ export const MenuScreen: React.FC<Props> = ({
               <History className="w-4 h-4" />
             </div>
             <div className="text-left">
-              <p className="text-xs font-bold text-[#3C2F2F]">Patch Notes & Release History</p>
+              <p className="text-xs font-bold text-[#3C2F2F]">{t.patchNotesTitle}</p>
               <p className="text-[11px] text-[#6B5E58]">
-                Current release: {PATCH_NOTES[0]?.version} ({PATCH_NOTES[0]?.date})
+                {PATCH_NOTES[0]?.version} ({PATCH_NOTES[0]?.date})
               </p>
             </div>
           </div>
@@ -208,12 +238,8 @@ export const MenuScreen: React.FC<Props> = ({
               <FileText className="w-4 h-4" />
             </div>
             <div className="text-left">
-              <p className="text-xs font-bold text-[#3C2F2F]">
-                Privacy, Terms & Community Guidelines
-              </p>
-              <p className="text-[11px] text-[#6B5E58]">
-                Data privacy, safety standards & compliance
-              </p>
+              <p className="text-xs font-bold text-[#3C2F2F]">{t.legalTitle}</p>
+              <p className="text-[11px] text-[#6B5E58]">{t.legalSubtitle}</p>
             </div>
           </div>
           <ChevronRight className="w-4 h-4 text-[#6B5E58]" />
@@ -249,7 +275,7 @@ export const MenuScreen: React.FC<Props> = ({
         className="w-full py-3.5 rounded-2xl border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer min-h-[44px]"
       >
         <LogOut className="w-4 h-4" />
-        <span>Sign Out</span>
+        <span>{t.signOut}</span>
       </button>
     </div>
   );

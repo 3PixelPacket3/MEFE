@@ -75,7 +75,7 @@ export const Navbar: React.FC<Props> = ({
               MEFE
             </h1>
             <span className="text-[10px] font-semibold uppercase tracking-wider text-[#B84A34]">
-              Pick the Feeling First
+              {t.tagline}
             </span>
           </div>
         </button>
@@ -167,7 +167,7 @@ export const Navbar: React.FC<Props> = ({
                   className="w-full px-4 py-2.5 text-left text-xs font-bold text-[#3C2F2F] hover:bg-[#FAF7F2] flex items-center gap-2.5 cursor-pointer"
                 >
                   <UserIcon className="w-4 h-4 text-[#B84A34]" />
-                  <span>View Profile</span>
+                  <span>{t.viewProfile}</span>
                 </button>
 
                 <button
@@ -180,7 +180,7 @@ export const Navbar: React.FC<Props> = ({
                   className="w-full px-4 py-2.5 text-left text-xs font-bold text-[#3C2F2F] hover:bg-[#FAF7F2] flex items-center gap-2.5 cursor-pointer"
                 >
                   <Settings className="w-4 h-4 text-[#6B5E58]" />
-                  <span>Settings</span>
+                  <span>{t.settings}</span>
                 </button>
 
                 <div className="my-1 border-t border-[#E6DDD0]" />
@@ -195,7 +195,7 @@ export const Navbar: React.FC<Props> = ({
                   className="w-full px-4 py-2.5 text-left text-xs font-bold text-rose-700 hover:bg-rose-50 flex items-center gap-2.5 cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" />
-                  <span>Sign Out</span>
+                  <span>{t.signOut}</span>
                 </button>
               </div>
             )}

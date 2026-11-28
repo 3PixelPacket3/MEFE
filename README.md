@@ -8,17 +8,20 @@
 
 ---
 
-## Key Features (v2.1)
+## Key Features (v2.2)
 
+- **100% 2D Photorealistic Editorial Lookbook Studio & Alta-Style Visual Calendar:**
+  - Studio stage (`public/assets/studio2d/stage_bg.jpg`), 5 editorial full-body models (`bodies/*.jpg`), and 3 non-destructive starter wardrobe pieces (`starter/*.jpg`) rendered cleanly with zero white boxes via an iterative stack-based pure-canvas white-backdrop remover (`src/utils/canvasCutout.ts`).
+  - Interactive Zero-AI **Cutout Editor** (`PhotoCutoutModal.tsx`) with Auto Clean Backdrop, Magic Wand Tap, Soft Eraser, Restore Brush, and Undo/Redo history.
+  - Real Walnut & Gold **3D Opening Closet Doors** (`closet_doors.jpg` split along the exact 50% vertical seam) opening on first Closet/Studio entry per session with an on-demand *Replay Closet Entrance* button.
+  - Two Zero-AI Avatar Personalization modes (`AvatarPersonalizeModal.tsx`): MEFE Editorial Model + optional feathered oval Face Swap, or Full-Body Photo upload cleaned in the Cutout Editor.
+  - Crisp `360×720` transparent WebP composite export on outfit save so dressed figures float cleanly inside tall monthly calendar cells (`OutfitCalendar.tsx`), paired with Today/Tomorrow/mini-month scheduling and a real Daily Streak counter.
+- **Full Multi-Language Application Support (EN / FR / ES):** Switch between English, Français, and Español from the Auth Gate, Menu, or Settings.
 - **Strict Password-Protected Account Gate & 3-Step Onboarding:** Unauthenticated visitors see a dedicated MEFE Sign In / Create Account experience (Email/Password with 5-rule strength validation, Forgot Password, Google, and Apple Sign-In), followed by a 3-step first-time setup to claim a unique `@username`, choose style vibes, optionally add a first garment, and configure privacy/reminders.
-- **Silent Always-On Cloud Sync & Offline Cache:** Real-time Firestore (`onSnapshot`) subscriptions with multi-tab IndexedDB persistence and WebP-compressed Firebase Storage uploads run silently in the background with zero noisy sync chrome—displaying only a subtle offline notice when network connectivity drops.
-- **Full Social Profiles (`@username`), Follow System & Notifications:** Customizable 3:1 cover banners and 1:1 avatars with zoom/pan cropping, bio, pronouns, location, website, style vibes, pinned Daily MEFE Welcome Quote (EN/FR/ES), Public/Private account toggle with Follow Request approval, Bookmarks, and a real-time Notifications Drawer.
-- **Global Search & Explore:** Search across `@people`, community posts, your personal closet, and saved outfits from the top bar.
-- **100% Deterministic Wardrobe Data & Insights:** Zero hardcoded metrics or AI dependencies—every wear count, cost-per-wear average, high-mood percentage, top mood color, category bar chart, and 30+ day unworn list computes strictly from your real Closet and Mood Journal records.
-- **Outfit Studio & Visual Calendar:** Customizable 2D editorial silhouette (body silhouette, skin tone, hairstyle, hair color, optional local base photo), 20 garment cuts, ’90s Clueless Wardrobe Rail, optional Public Lookbook toggle, and a 7-column monthly visual calendar with a Daily Intention Streak counter.
-- **Complete 5-Section Settings & Espresso Dark Mode:** Account & Security (Change Email/Password, Email Verification, Re-Authenticated Account Deletion), Light / Espresso Dark / System themes, Reduced Motion, Currency, Privacy & Safety (Private Account, Comment Permissions, Blocked & Muted management), Notifications, and JSON Data Export.
-- **Hardened Admin & Moderation Console:** Strictly hidden for non-admin accounts, featuring confirmation dialogs for role/mute/ban actions, self-demote/self-ban protection, password reset triggers, structured HTTPS retailer partner cards, and a community moderation queue.
-- **Patch Notes:** Unobtrusively accessible from the Footer, Menu, and Settings (`Patch Notes (v2.1.0)`).
+- **Silent Always-On Cloud Sync & Offline Cache:** Real-time Firestore (`onSnapshot`) subscriptions with multi-tab IndexedDB persistence and WebP-compressed Firebase Storage uploads run silently in the background with zero noisy sync badges—displaying only a subtle offline notice when network connectivity drops.
+- **Full Social Profiles (`@username`), Follow System, Notifications & Global Search:** Customizable 3:1 cover banners and 1:1 avatars, pinned Daily MEFE Welcome Quote, Public/Private Follow Requests, Bookmarks, Notifications Drawer, and global search across `@people`, posts, closet, and outfits.
+- **100% Deterministic Wardrobe Data & Insights + Espresso Dark Mode:** Zero hardcoded metrics and zero AI dependencies; 5-section Settings with Warm Cream Light / Espresso Dark / System themes, Reduced Motion, Currency, Blocked/Muted safety controls, JSON Data Export, and hardened Admin Console confirmation dialogs.
+- **Patch Notes:** Unobtrusively accessible from the Footer, Menu, and Settings (`Patch Notes (v2.2.0)`).
 
 ---
 

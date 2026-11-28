@@ -1,4 +1,4 @@
-# MEFE Navigational Breakout & Screen Specification (v2.1)
+# MEFE Navigational Breakout & Screen Specification (v2.2)
 
 ## Unauthenticated Gate & First-Time Onboarding
 - **Branded Splash (`App.tsx`):** Displays the MEFE monogram while Firebase Auth resolves persisted sessions (preventing login flicker).
@@ -50,10 +50,10 @@
 
 ---
 
-## 4. Outfit Studio & Visual Calendar (`OutfitsScreen.tsx`, `OutfitBuilder.tsx`, `OutfitCalendar.tsx`)
-- 3D Opening Closet Doors intro (skipped when Reduced Motion is enabled).
-- Customizable 2D editorial fashion silhouette (4 silhouettes, 6 skin tones, 5 hairstyles, 7 hair colors, optional local base photo) + ’90s *Clueless* tabbed wardrobe rail + `isPublicLookbook` toggle + Schedule Date(s) pills.
-- 7-column Visual Calendar displaying dressed outfit thumbnails, mood dots, Daily Intention Streak flame counter (respecting `showDailyStreak`), and day inspector.
+## 4. 2D Editorial Avatar Studio & Alta-Style Visual Calendar (`OutfitsScreen.tsx`, `OutfitBuilder.tsx`, `AvatarPersonalizeModal.tsx`, `OutfitCalendar.tsx`)
+- **Walnut & Gold 3D Opening Closet Doors (`ClosetDoorsIntro.tsx`):** Splits `public/assets/studio2d/closet_doors.jpg` down the exact 50% vertical seam on first Closet or Avatar Studio visit per session (skipped when Reduced Motion is enabled; replayable anytime via *Replay Closet Entrance*).
+- **2D Photorealistic Lookbook Studio:** Vertical `1:2` stage (`stage_bg.jpg`) with auto-transparent full-body models (`bodies/*.jpg`), optional feathered oval Face Swap or personal Full-Body Photo cutout, first-visit body-zone hints, `'90s Clueless` Digital Wardrobe Rail with non-destructive *Try Starter Pieces* toggle (`starter/*.jpg`), and a floating mini-toolbar for drag-to-nudge, scale, z-index, reset, and remove.
+- **Alta-Style Visual Calendar (`OutfitCalendar.tsx`):** Centered Daily Streak flame counter + `< Month Year >`, 7-column tall cells (`aspect-[1/2.1]`) floating transparent `360×720` WebP dressed figures cleanly on white cards, `+` links on empty dates jumping directly into Avatar Studio pre-selected for that date, and a mobile bottom sheet / desktop split-pane inspector.
 
 ---
 

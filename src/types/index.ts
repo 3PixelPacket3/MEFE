@@ -38,14 +38,39 @@ export interface UserSettings {
   };
 }
 
+export type StudioModelId =
+  | 'fem_regular_medium'
+  | 'fem_curvy_deep'
+  | 'fem_petite_light'
+  | 'masc_regular_medium'
+  | 'masc_athletic_deep';
+
+export type AvatarMode = 'preset' | 'preset_with_face' | 'custom_fullbody';
+
+export interface FaceTransform {
+  x: number; // % offset from model head center (-25..25)
+  y: number; // % offset from model head center (-25..25)
+  scale: number; // 0.5..1.8
+  rotation: number; // degrees (-30..30)
+  brightness: number; // 0.7..1.3
+  warmth: number; // -20..20
+}
+
 export interface AvatarConfig {
-  baseModelId: 'editorial_classic' | 'athletic_tall' | 'curvy_sculpted' | 'petite_tailored';
-  hairStyleId: string | null;
-  hairColor: string;
-  skinToneHex: string;
-  skinDepth: number; // 1-6
-  eyeColor: string;
-  poseId: 'neutral' | 'runway' | 'relaxed';
+  mode: AvatarMode;
+  baseModelId: StudioModelId | string;
+  faceOverlayUrl?: string | null;
+  faceStoragePath?: string | null;
+  faceTransform?: FaceTransform;
+  customBodyUrl?: string | null;
+  customBodyStoragePath?: string | null;
+  // Legacy optional fields kept for backward compatibility
+  hairStyleId?: string | null;
+  hairColor?: string;
+  skinToneHex?: string;
+  skinDepth?: number;
+  eyeColor?: string;
+  poseId?: 'neutral' | 'runway' | 'relaxed';
   customPhotoUrl?: string | null;
 }
 
@@ -384,13 +409,21 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   },
 };
 
+export const DEFAULT_FACE_TRANSFORM: FaceTransform = {
+  x: 0,
+  y: 0,
+  scale: 1,
+  rotation: 0,
+  brightness: 1,
+  warmth: 0,
+};
+
 export const DEFAULT_AVATAR_CONFIG: AvatarConfig = {
-  baseModelId: 'editorial_classic',
-  hairStyleId: 'soft_waves',
-  hairColor: '#3C2A21',
-  skinToneHex: '#E8C1A8',
-  skinDepth: 2,
-  eyeColor: '#4A3728',
-  poseId: 'neutral',
-  customPhotoUrl: null,
+  mode: 'preset',
+  baseModelId: 'fem_regular_medium',
+  faceOverlayUrl: null,
+  faceStoragePath: null,
+  faceTransform: { ...DEFAULT_FACE_TRANSFORM },
+  customBodyUrl: null,
+  customBodyStoragePath: null,
 };
