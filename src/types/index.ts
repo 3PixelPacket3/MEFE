@@ -457,8 +457,11 @@ export interface PatchNoteEntry {
   version: string;
   date: string;
   title: string;
+  techTitle?: string;
+  summary?: string;
   tag: 'Major Release' | 'Feature' | 'Security' | 'Improvement';
   highlights: string[];
+  techHighlights: string[];
 }
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
