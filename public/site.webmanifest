@@ -1,25 +1,25 @@
 {
-  "name": "MEFE Wardrobe & Mood AI",
+  "name": "MEFE — Mindful Wardrobe & Style Studio",
   "short_name": "MEFE",
-  "description": "MEFE: Smart digital wardrobe, 2D Clueless avatar studio, and daily mood journal.",
-  "start_url": "/",
-  "id": "/",
-  "scope": "/",
+  "description": "Pick the feeling first. Then dress for it. Cloud-synced wardrobe, Avatar Studio, visual calendar, and mood journal.",
+  "start_url": "./",
+  "id": "./",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#FDFBF7",
-  "theme_color": "#E2725B",
+  "background_color": "#FAF7F2",
+  "theme_color": "#3C2F2F",
   "icons": [
     {
-      "src": "/favicon.svg",
+      "src": "./mefe-logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./favicon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
-    },
-    {
-      "src": "/favicon.svg",
-      "sizes": "192x192 512x512",
-      "type": "image/svg+xml",
-      "purpose": "maskable"
     }
   ]
 }

@@ -3,58 +3,81 @@ import React from 'react';
 interface Props {
   className?: string;
   size?: number;
+  variant?: 'logo' | 'monogram';
 }
 
-export const MefeSymbol: React.FC<Props> = ({ className = 'w-5 h-5', size }) => {
+export const MefeSymbol: React.FC<Props> = ({
+  className = 'w-9 h-9',
+  size,
+  variant = 'logo',
+}) => {
+  const baseUrl = import.meta.env.BASE_URL || './';
+  const logoSrc = `${baseUrl}mefe-logo.jpg`;
+
+  if (variant === 'logo') {
+    return (
+      <img
+        src={logoSrc}
+        alt="MEFE Coat-Hanger Gold Monogram Logo"
+        className={`${className} object-cover`}
+        style={size ? { width: size, height: size } : undefined}
+        loading="eager"
+      />
+    );
+  }
+
+  // Scalable brushed-gold coat-hanger MEFE monogram for embossed overlays (e.g. Closet Doors)
   return (
     <svg
-      viewBox="0 0 32 32"
+      viewBox="0 0 80 80"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
       style={size ? { width: size, height: size } : undefined}
-      aria-label="MEFE Haute Couture Monogram"
+      aria-label="MEFE Coat-Hanger Monogram"
     >
       <defs>
-        <linearGradient id="mefeGrad" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#FDE047" />
-          <stop offset="0.5" stopColor="#E2725B" />
-          <stop offset="1" stopColor="#F59E0B" />
+        <linearGradient id="mefeGoldGrad" x1="8" y1="6" x2="72" y2="74" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#F3DFB0" />
+          <stop offset="50%" stopColor="#C5A059" />
+          <stop offset="100%" stopColor="#8E6B32" />
         </linearGradient>
       </defs>
-      
-      {/* Outer elegant diamond shield */}
-      <rect
-        x="16"
-        y="2"
-        width="19.8"
-        height="19.8"
-        rx="4"
-        transform="rotate(45 16 2)"
-        stroke="url(#mefeGrad)"
-        strokeWidth="1.5"
-        strokeOpacity="0.8"
-      />
-      
-      {/* Central intertwined haute-couture 'M' & 'E' woven thread */}
+      {/* Coat hanger hook & swooping shoulders */}
       <path
-        d="M8 22V10L12 16L16 10L20 16L24 10V22"
-        stroke="url(#mefeGrad)"
-        strokeWidth="2.2"
+        d="M40 16C40 11 45 8 48 11C51 14 47 19 42 21L14 42C8 46 10 53 18 52L64 36C72 34 72 44 65 49L44 64"
+        stroke="url(#mefeGoldGrad)"
+        strokeWidth="2.4"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      
-      {/* Horizontal precision couture bar */}
+      <text
+        x="23"
+        y="40"
+        fill="url(#mefeGoldGrad)"
+        fontFamily="Playfair Display, Georgia, serif"
+        fontWeight="700"
+        fontSize="19"
+        letterSpacing="1.5"
+      >
+        ME
+      </text>
+      <text
+        x="26"
+        y="60"
+        fill="url(#mefeGoldGrad)"
+        fontFamily="Playfair Display, Georgia, serif"
+        fontWeight="700"
+        fontSize="19"
+        letterSpacing="1.5"
+      >
+        FE
+      </text>
+      {/* Couture star sparkle */}
       <path
-        d="M10 18H22"
-        stroke="#FDE047"
-        strokeWidth="1.5"
-        strokeLinecap="round"
+        d="M62 24L63.5 27.5L67 29L63.5 30.5L62 34L60.5 30.5L57 29L60.5 27.5L62 24Z"
+        fill="#F3DFB0"
       />
-      
-      {/* Central brilliance sparkle node */}
-      <circle cx="16" cy="13.5" r="1.5" fill="#FFFBEB" />
     </svg>
   );
 };

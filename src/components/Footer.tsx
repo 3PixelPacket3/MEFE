@@ -1,86 +1,108 @@
 import React from 'react';
-import { Heart, ShieldCheck, FileText, Lock, Cookie } from 'lucide-react';
-import { translations, Language } from '../i18n/translations';
+import { Heart, ShieldCheck, FileText, Users, History, Trash2 } from 'lucide-react';
+import { Language } from '../i18n/translations';
 import { MefeSymbol } from './MefeSymbol';
 import { LegalTab } from './legal/LegalModal';
+import { isNativePlatform } from '../utils/platform';
+import { PATCH_NOTES } from '../data/patchNotes';
 
 interface Props {
   lang: Language;
   onOpenLegal?: (tab: LegalTab) => void;
+  onOpenPatchNotes?: () => void;
+  onOpenPublicRoute?: (slug: 'privacy' | 'terms' | 'community-guidelines' | 'delete-account') => void;
 }
 
-export const Footer: React.FC<Props> = ({ lang, onOpenLegal }) => {
-  const currentYear = new Date().getFullYear();
-  const t = translations[lang] || translations.en;
+export const Footer: React.FC<Props> = ({
+  onOpenLegal,
+  onOpenPatchNotes,
+  onOpenPublicRoute,
+}) => {
+  // Hide web footer automatically inside native Capacitor iOS / Android builds
+  if (isNativePlatform()) return null;
 
-  const handleLinkClick = (e: React.MouseEvent, tab: LegalTab) => {
-    e.preventDefault();
-    if (onOpenLegal) {
-      onOpenLegal(tab);
-    }
-  };
+  const currentYear = new Date().getFullYear();
 
   return (
-    <footer className="mt-auto border-t border-[#EAE2DA] bg-[#F7F3EE] text-[#5C4D4D] text-xs pt-8 pb-20 md:pb-8 px-4 transition-colors">
-      <div className="max-w-5xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6">
-        {/* Brand statement */}
+    <footer className="mt-auto border-t border-[#E6DDD0] bg-[#F3EDE3] text-[#5C4D4D] text-xs pt-7 pb-24 md:pb-8 px-4 transition-colors">
+      <div className="max-w-6xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6">
         <div className="flex flex-col items-center md:items-start gap-1.5 text-center md:text-left">
           <div className="flex items-center gap-2">
-            <span className="w-5 h-5 rounded-md bg-[#E2725B] flex items-center justify-center text-white">
-              <MefeSymbol className="w-3.5 h-3.5 text-white" />
+            <span className="w-6 h-6 rounded-lg overflow-hidden border border-[#C5A059] flex items-center justify-center bg-[#FAF7F2]">
+              <MefeSymbol className="w-full h-full" variant="logo" />
             </span>
             <span className="font-serif font-bold text-sm tracking-wide text-[#3C2F2F]">
               MEFE
             </span>
-            <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#E2725B]/15 text-[#E2725B] font-bold">
-              Mindful Style
+            <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#C5A059]/20 text-[#3C2F2F] font-bold">
+              Pick the Feeling First
             </span>
           </div>
-          <p className="text-[11px] text-[#7A6A6A] max-w-sm leading-relaxed">
-            Connecting daily personal style, color harmonies, and emotional well-being for mindful living.
+          <p className="text-[11px] text-[#6E5E5E] max-w-sm leading-relaxed">
+            Mindful personal wardrobe, Avatar Studio, visual calendar, and daily emotional alignment.
           </p>
         </div>
 
-        {/* Sensible, standard modern web links */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 md:flex items-center gap-x-6 gap-y-3.5 text-center md:text-right font-medium text-xs">
+        <div className="flex flex-wrap items-center justify-center md:justify-end gap-x-5 gap-y-2 font-semibold text-xs">
           <button
-            onClick={(e) => handleLinkClick(e, 'privacy')}
-            className="flex items-center justify-center md:justify-end gap-1.5 hover:text-[#E2725B] transition py-1 cursor-pointer"
+            type="button"
+            onClick={() => (onOpenLegal ? onOpenLegal('privacy') : onOpenPublicRoute?.('privacy'))}
+            className="flex items-center gap-1 hover:text-[#B84A34] transition py-1 cursor-pointer"
           >
-            <ShieldCheck className="w-3.5 h-3.5 text-[#E2725B]" />
-            <span>Privacy Policy</span>
+            <ShieldCheck className="w-3.5 h-3.5 text-[#B84A34]" />
+            <span>Privacy</span>
           </button>
 
           <button
-            onClick={(e) => handleLinkClick(e, 'terms')}
-            className="flex items-center justify-center md:justify-end gap-1.5 hover:text-[#E2725B] transition py-1 cursor-pointer"
+            type="button"
+            onClick={() => (onOpenLegal ? onOpenLegal('terms') : onOpenPublicRoute?.('terms'))}
+            className="flex items-center gap-1 hover:text-[#B84A34] transition py-1 cursor-pointer"
           >
-            <FileText className="w-3.5 h-3.5 text-[#8C7C7C]" />
-            <span>Terms of Service</span>
+            <FileText className="w-3.5 h-3.5 text-[#7A6A6A]" />
+            <span>Terms</span>
           </button>
 
           <button
-            onClick={(e) => handleLinkClick(e, 'security')}
-            className="flex items-center justify-center md:justify-end gap-1.5 hover:text-[#E2725B] transition py-1 cursor-pointer"
+            type="button"
+            onClick={() =>
+              onOpenLegal
+                ? onOpenLegal('guidelines')
+                : onOpenPublicRoute?.('community-guidelines')
+            }
+            className="flex items-center gap-1 hover:text-[#B84A34] transition py-1 cursor-pointer"
           >
-            <Lock className="w-3.5 h-3.5 text-[#8C7C7C]" />
-            <span>Data Security</span>
+            <Users className="w-3.5 h-3.5 text-[#7A6A6A]" />
+            <span>Guidelines</span>
           </button>
 
           <button
-            onClick={(e) => handleLinkClick(e, 'cookies')}
-            className="flex items-center justify-center md:justify-end gap-1.5 hover:text-[#E2725B] transition py-1 cursor-pointer"
+            type="button"
+            onClick={() => onOpenPublicRoute?.('delete-account')}
+            className="flex items-center gap-1 hover:text-rose-700 transition py-1 cursor-pointer"
           >
-            <Cookie className="w-3.5 h-3.5 text-[#8C7C7C]" />
-            <span>Storage & Cookies</span>
+            <Trash2 className="w-3.5 h-3.5 text-[#7A6A6A]" />
+            <span>Delete Account</span>
           </button>
+
+          {/* Unobtrusive Patch Notes Trigger */}
+          {onOpenPatchNotes && (
+            <button
+              type="button"
+              onClick={onOpenPatchNotes}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/80 hover:bg-white border border-[#C5A059]/40 text-[#3C2F2F] hover:text-[#B84A34] transition cursor-pointer"
+              title="View MEFE Release History & Patch Notes"
+            >
+              <History className="w-3 h-3 text-[#C5A059]" />
+              <span>Patch Notes ({PATCH_NOTES[0]?.version})</span>
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="max-w-5xl mx-auto mt-6 pt-4 border-t border-[#EAE2DA]/70 flex flex-col sm:flex-row items-center justify-between text-[11px] text-[#8C7C7C] gap-2">
+      <div className="max-w-6xl mx-auto mt-5 pt-4 border-t border-[#E6DDD0] flex flex-col sm:flex-row items-center justify-between text-[11px] text-[#7A6A6A] gap-2">
         <p>© {currentYear} MEFE. All rights reserved.</p>
         <p className="flex items-center gap-1">
-          Designed with <Heart className="w-3 h-3 text-[#E2725B] fill-current" /> for daily confidence & personal expression
+          Designed with <Heart className="w-3 h-3 text-[#B84A34] fill-current" /> for intentional daily style
         </p>
       </div>
     </footer>

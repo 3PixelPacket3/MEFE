@@ -1,5 +1,7 @@
 export type UserRole = 'user' | 'admin';
 
+export type CloudSyncState = 'synced' | 'syncing' | 'offline' | 'local';
+
 export type UserStatus = {
   state: 'active' | 'muted' | 'banned';
   until?: string | null;
@@ -12,6 +14,12 @@ export type AvatarConfig = {
   hairStyle: string;
   hairColor: string;
   canvasScale: number;
+  customAvatarUrl?: string | null;
+  facePhotoUrl?: string | null;
+  bodyPhotoUrl?: string | null;
+  biometricConsentAt?: string | null;
+  deleteSourcePhotosImmediately?: boolean;
+  stylePreset?: 'editorial' | 'minimal' | 'clueless';
 };
 
 export interface User {
@@ -29,6 +37,7 @@ export interface User {
   avatarConfig: AvatarConfig;
   followersCount: number;
   followingCount: number;
+  acceptedGuidelinesAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -46,15 +55,20 @@ export interface ClosetItem {
   userId: string;
   name: string;
   imageUrl: string;
+  storagePath?: string | null;
   transparentPngUrl?: string | null;
+  transparentStoragePath?: string | null;
   category: ClothingCategory;
   colors: string[];
   useCases: string[];
   emotionalTags: string[];
+  brand?: string;
+  purchasePrice?: number | null;
   wearCount: number;
   lastWornAt: string | null;
   searchKeywords: string[];
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface OutfitItemPlacement {
@@ -73,6 +87,8 @@ export interface Outfit {
   scheduledDates: string[]; // YYYY-MM-DD
   avatarCanvasState?: Record<string, OutfitItemPlacement>;
   previewImageUrl?: string | null;
+  previewStoragePath?: string | null;
+  aiTryOnUrl?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -89,6 +105,7 @@ export interface JournalEntry {
   sentimentScore: number | null; // -1.0 to 1.0
   aiProcessed: boolean;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface Insight {
@@ -125,6 +142,7 @@ export interface Post {
   authorDisplayName: string;
   authorPhotoURL: string;
   mediaUrl?: string | null;
+  mediaStoragePath?: string | null;
   caption: string;
   outfitId: string | null;
   taggedItemCount: number;
@@ -142,6 +160,28 @@ export interface FriendRelationship {
   targetUserId: string;
   status: 'friend' | 'blocked';
   createdAt: string;
+}
+
+export interface ContentReport {
+  reportId: string;
+  reporterId: string;
+  targetType: 'post' | 'comment' | 'ai_output';
+  targetId: string;
+  targetAuthorId?: string;
+  reason: string;
+  details?: string;
+  status: 'open' | 'reviewed' | 'dismissed';
+  createdAt: string;
+}
+
+export interface SimilarProductCard {
+  id: string;
+  title: string;
+  price: string;
+  retailer: string;
+  imageUrl: string;
+  productUrl: string;
+  matchReason?: string;
 }
 
 export interface Retailer {
@@ -167,11 +207,21 @@ export interface AdminAuditLog {
     | 'RETAILER_UPDATE'
     | 'SET_ADMIN'
     | 'REMOVE_ADMIN'
-    | 'RESET_DATA';
+    | 'RESET_DATA'
+    | 'MODERATE_CONTENT'
+    | 'DELETE_ACCOUNT';
   details: {
     durationDays?: number;
     reason: string;
     priorStatus?: string;
   };
   timestamp: string;
+}
+
+export interface PatchNoteEntry {
+  version: string;
+  date: string;
+  title: string;
+  tag: 'Major Release' | 'Feature' | 'Security' | 'Improvement';
+  highlights: string[];
 }
