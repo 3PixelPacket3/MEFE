@@ -1,5 +1,5 @@
 import { AvatarConfig, ClosetItem, DEFAULT_FACE_TRANSFORM, OutfitItemPlacement } from '../types';
-import { CATEGORY_ANCHORS, resolveStudioModel } from '../data/studioAnchors';
+import { getMappedAnchorForGarment, resolveStudioModel } from '../data/studioAnchors';
 import { loadImageElement, loadTransparentStudioAsset } from './canvasCutout';
 
 export interface CompositeLayer {
@@ -8,9 +8,6 @@ export interface CompositeLayer {
   placement: OutfitItemPlacement;
 }
 
-/**
- * Draws an image into a target box using object-cover semantics (matching CSS object-cover).
- */
 function drawImageCover(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement,
@@ -31,9 +28,6 @@ function drawImageCover(
   ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
 }
 
-/**
- * Draws an image centered inside a target box using object-contain semantics.
- */
 function drawImageContain(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement,
@@ -55,10 +49,9 @@ function drawImageContain(
 }
 
 /**
- * Composites the active base avatar (preset cutout or custom full-body transparent cutout),
- * optional feathered oval face overlay, and all equipped transparent garment layers onto a
- * crisp 360x720 TRANSPARENT HTML5 Canvas (without stage_bg.jpg so the dressed figure floats
- * cleanly on calendar cells just like Alta).
+ * Composites the active base avatar (drawn with object-contain inside 360x720 to match
+ * the 1:2 live stage 1:1 with zero head clipping), optional feathered oval face overlay,
+ * and all equipped transparent garment layers onto a crisp 360x720 TRANSPARENT WebP.
  */
 export async function compositeOutfitToTransparentWebP(params: {
   avatarConfig: AvatarConfig;
@@ -82,25 +75,25 @@ export async function compositeOutfitToTransparentWebP(params: {
   const { avatarConfig, layers } = params;
   const modelSpec = resolveStudioModel(avatarConfig.baseModelId);
 
-  // 1. Base Avatar Layer (transparent background!)
+  // 1. Base Avatar Layer (object-contain inside 1:2 frame — matches live CSS stage 1:1!)
   try {
     if (avatarConfig.mode === 'custom_fullbody' && avatarConfig.customBodyUrl) {
       const bodyImg = await loadImageElement(avatarConfig.customBodyUrl);
-      drawImageContain(ctx, bodyImg, W * 0.04, H * 0.03, W * 0.92, H * 0.94);
+      drawImageContain(ctx, bodyImg, W * 0.04, H * 0.04, W * 0.92, H * 0.92);
     } else {
       const transparentModelUrl = await loadTransparentStudioAsset(modelSpec.imageUrl, {
-        tolerance: 20,
+        tolerance: 26,
         feather: 1,
         trim: false,
       });
       const bodyImg = await loadImageElement(transparentModelUrl);
-      drawImageCover(ctx, bodyImg, 0, 0, W, H);
+      drawImageContain(ctx, bodyImg, 0, 0, W, H);
     }
   } catch {
     // Continue even if base image fails
   }
 
-  // 2. Optional Feathered Oval Face Swap Layer (when preset_with_face)
+  // 2. Optional Feathered Oval Face Swap Layer
   if (avatarConfig.mode === 'preset_with_face' && avatarConfig.faceOverlayUrl) {
     try {
       const faceImg = await loadImageElement(avatarConfig.faceOverlayUrl);
@@ -112,7 +105,6 @@ export async function compositeOutfitToTransparentWebP(params: {
       const fw = (ha.widthPct / 100) * W * ft.scale;
       const fh = (ha.heightPct / 100) * H * ft.scale;
 
-      // Render feathered oval onto mini offscreen canvas
       const faceCanvas = document.createElement('canvas');
       faceCanvas.width = Math.max(16, Math.round(fw * 1.4));
       faceCanvas.height = Math.max(16, Math.round(fh * 1.4));
@@ -127,7 +119,6 @@ export async function compositeOutfitToTransparentWebP(params: {
         drawImageCover(fCtx, faceImg, 0, 0, fcw, fch);
         fCtx.restore();
 
-        // Radial oval alpha feather mask
         fCtx.save();
         fCtx.globalCompositeOperation = 'destination-in';
         fCtx.translate(fcw / 2, fch / 2);
@@ -150,7 +141,7 @@ export async function compositeOutfitToTransparentWebP(params: {
         ctx.restore();
       }
     } catch {
-      // Ignore if face photo is CORS-blocked
+      // Ignore CORS-blocked face image
     }
   }
 
@@ -160,18 +151,30 @@ export async function compositeOutfitToTransparentWebP(params: {
   for (const layer of sortedLayers) {
     try {
       const img = await loadImageElement(layer.resolvedImageUrl);
-      const anchor = CATEGORY_ANCHORS[layer.item.category] || CATEGORY_ANCHORS.tops;
+      const anchor = getMappedAnchorForGarment(
+        avatarConfig.baseModelId,
+        layer.item.category,
+        layer.item.garmentCut
+      );
 
-      const boxW = (anchor.widthPct / 100) * W * layer.placement.scale;
-      const boxH = (anchor.heightPct / 100) * H * layer.placement.scale;
+      const scaleX = (layer.placement.scaleX ?? 1) * layer.placement.scale;
+      const scaleY = (layer.placement.scaleY ?? 1) * layer.placement.scale;
+      const rotDeg = layer.placement.rotation ?? 0;
+
+      const boxW = (anchor.widthPct / 100) * W * scaleX;
+      const boxH = (anchor.heightPct / 100) * H * scaleY;
       const centerX = ((anchor.leftPct + anchor.widthPct / 2 + layer.placement.x) / 100) * W;
       const centerY = ((anchor.topPct + anchor.heightPct / 2 + layer.placement.y) / 100) * H;
 
       ctx.save();
+      ctx.translate(centerX, centerY);
+      if (rotDeg !== 0) {
+        ctx.rotate((rotDeg * Math.PI) / 180);
+      }
       ctx.shadowColor = 'rgba(27, 22, 21, 0.14)';
-      ctx.shadowBlur = 8;
-      ctx.shadowOffsetY = 4;
-      drawImageContain(ctx, img, centerX - boxW / 2, centerY - boxH / 2, boxW, boxH);
+      ctx.shadowBlur = 7;
+      ctx.shadowOffsetY = 3;
+      drawImageContain(ctx, img, -boxW / 2, -boxH / 2, boxW, boxH);
       ctx.restore();
     } catch {
       // Skip layer if inaccessible

@@ -12,6 +12,9 @@ import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
   sendPasswordResetEmail,
+  verifyPasswordResetCode,
+  confirmPasswordReset,
+  applyActionCode,
   updatePassword,
   verifyBeforeUpdateEmail,
   reauthenticateWithCredential,
@@ -28,7 +31,13 @@ import {
 } from 'firebase/firestore';
 import { getStorage, FirebaseStorage } from 'firebase/storage';
 import { getFunctions, Functions, httpsCallable } from 'firebase/functions';
-import { initializeAppCheck, ReCaptchaV3Provider, AppCheck } from 'firebase/app-check';
+import {
+  initializeAppCheck,
+  ReCaptchaEnterpriseProvider,
+  ReCaptchaV3Provider,
+  AppCheck,
+} from 'firebase/app-check';
+import { isNativePlatform } from '../utils/platform';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
@@ -40,7 +49,8 @@ const firebaseConfig = {
   measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || '',
 };
 
-const appCheckSiteKey = import.meta.env.VITE_FIREBASE_APPCHECK_KEY || '';
+const recaptchaEnterpriseKey = import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY || '';
+const legacyAppCheckKey = import.meta.env.VITE_FIREBASE_APPCHECK_KEY || '';
 const functionsRegion = import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION || 'us-central1';
 
 let app: FirebaseApp | null = null;
@@ -54,6 +64,7 @@ export const isFirebaseConfigured = (): boolean => {
   return Boolean(
     firebaseConfig.apiKey &&
       firebaseConfig.projectId &&
+      firebaseConfig.apiKey !== 'YOUR_FIREBASE_API_KEY' &&
       firebaseConfig.apiKey !== 'MY_FIREBASE_API_KEY' &&
       firebaseConfig.apiKey.trim().length > 8
   );
@@ -80,14 +91,31 @@ if (isFirebaseConfigured()) {
     storageBucket = getStorage(app);
     functions = getFunctions(app, functionsRegion);
 
-    if (appCheckSiteKey && typeof window !== 'undefined') {
-      try {
-        appCheck = initializeAppCheck(app, {
-          provider: new ReCaptchaV3Provider(appCheckSiteKey),
-          isTokenAutoRefreshEnabled: true,
-        });
-      } catch {
-        // Ignore App Check init warning in dev
+    // Initialize Firebase App Check (reCAPTCHA Enterprise on Web; native App Attest / Play Integrity ready)
+    if (typeof window !== 'undefined' && !isNativePlatform()) {
+      const enterpriseClean =
+        recaptchaEnterpriseKey &&
+        recaptchaEnterpriseKey !== 'YOUR_RECAPTCHA_ENTERPRISE_SITE_KEY'
+          ? recaptchaEnterpriseKey
+          : '';
+      if (enterpriseClean) {
+        try {
+          appCheck = initializeAppCheck(app, {
+            provider: new ReCaptchaEnterpriseProvider(enterpriseClean),
+            isTokenAutoRefreshEnabled: true,
+          });
+        } catch {
+          // Ignore duplicate init during HMR
+        }
+      } else if (legacyAppCheckKey) {
+        try {
+          appCheck = initializeAppCheck(app, {
+            provider: new ReCaptchaV3Provider(legacyAppCheckKey),
+            isTokenAutoRefreshEnabled: true,
+          });
+        } catch {
+          // Ignore duplicate init during HMR
+        }
       }
     }
   } catch (error) {
@@ -95,7 +123,18 @@ if (isFirebaseConfigured()) {
   }
 }
 
-export { app, auth, db, storageBucket, functions, appCheck, onAuthStateChanged };
+export {
+  app,
+  auth,
+  db,
+  storageBucket,
+  functions,
+  appCheck,
+  onAuthStateChanged,
+  verifyPasswordResetCode,
+  confirmPasswordReset,
+  applyActionCode,
+};
 export type { FirebaseUser };
 
 export interface AuthProviderProfile {
@@ -190,6 +229,24 @@ export async function sendFirebasePasswordReset(email: string): Promise<boolean>
   if (!auth) return false;
   await sendPasswordResetEmail(auth, email);
   return true;
+}
+
+export async function verifyResetCodeFirebase(oobCode: string): Promise<string> {
+  if (!auth) throw new Error('Firebase Authentication is not configured.');
+  return verifyPasswordResetCode(auth, oobCode);
+}
+
+export async function confirmResetPasswordFirebase(
+  oobCode: string,
+  newPassword: string
+): Promise<void> {
+  if (!auth) throw new Error('Firebase Authentication is not configured.');
+  await confirmPasswordReset(auth, oobCode, newPassword);
+}
+
+export async function applyEmailVerificationCodeFirebase(oobCode: string): Promise<void> {
+  if (!auth) throw new Error('Firebase Authentication is not configured.');
+  await applyActionCode(auth, oobCode);
 }
 
 export async function reauthenticateAndChangePassword(

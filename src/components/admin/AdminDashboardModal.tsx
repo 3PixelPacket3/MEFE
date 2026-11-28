@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Shield,
@@ -13,11 +13,24 @@ import {
   Flag,
   ExternalLink,
   AlertTriangle,
+  Bug,
+  Crown,
 } from 'lucide-react';
-import { User, Retailer, AdminAuditLog, ContentReport } from '../../types';
+import {
+  User,
+  Retailer,
+  AdminAuditLog,
+  ContentReport,
+  FeedbackTicket,
+  FeedbackStatus,
+  ROOT_FOUNDER_EMAIL,
+  canManageExecutiveTeam,
+} from '../../types';
 import { translations, Language } from '../../i18n/translations';
 import { storage } from '../../services/storageService';
 import { callCloudFunction, sendFirebasePasswordReset } from '../../lib/firebase';
+import { UserRoleBadges } from '../common/UserRoleBadges';
+import { RoleManagementSection } from '../settings/RoleManagementSection';
 
 interface Props {
   isOpen: boolean;
@@ -26,6 +39,8 @@ interface Props {
   onUpdateUser: (user: User) => void;
   lang: Language;
 }
+
+type AdminTab = 'users' | 'team' | 'feedback' | 'reports' | 'retailers' | 'logs';
 
 type PendingConfirmation =
   | { kind: 'role'; target: User; nextRole: 'user' | 'admin' }
@@ -38,11 +53,14 @@ export const AdminDashboardModal: React.FC<Props> = ({
   onUpdateUser,
   lang,
 }) => {
-  const [activeTab, setActiveTab] = useState<'users' | 'retailers' | 'reports' | 'logs'>('users');
+  const [activeTab, setActiveTab] = useState<AdminTab>('users');
   const [users, setUsers] = useState<User[]>(storage.getAllUsers());
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [retailers, setRetailers] = useState<Retailer[]>(storage.getRetailers());
   const [reports, setReports] = useState<ContentReport[]>(storage.getReports());
+  const [tickets, setTickets] = useState<FeedbackTicket[]>(storage.getFeedbackTickets());
+  const [ticketFilter, setTicketFilter] = useState<'all' | FeedbackStatus>('all');
+  const [ticketNotes, setTicketNotes] = useState<Record<string, string>>({});
   const [logs, setLogs] = useState<AdminAuditLog[]>(storage.getLogs());
 
   const [newRetailerName, setNewRetailerName] = useState('');
@@ -53,6 +71,20 @@ export const AdminDashboardModal: React.FC<Props> = ({
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
 
   const t = translations[lang] || translations.en;
+  const canManageTeam = canManageExecutiveTeam(currentUser);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setUsers(storage.getAllUsers());
+    setRetailers(storage.getRetailers());
+    setReports(storage.getReports());
+    setTickets(storage.getFeedbackTickets());
+    setLogs(storage.getLogs());
+
+    storage.fetchReportsCloud().then(setReports).catch(() => {});
+    storage.fetchFeedbackTicketsCloud().then(setTickets).catch(() => {});
+    storage.fetchLogsCloud().then(setLogs).catch(() => {});
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -72,11 +104,17 @@ export const AdminDashboardModal: React.FC<Props> = ({
     );
   });
 
+  const filteredTickets = tickets.filter((tk) =>
+    ticketFilter === 'all' ? true : tk.status === ticketFilter
+  );
+
+  const openTicketCount = tickets.filter((tk) => tk.status !== 'resolved').length;
+
   const handleResetPassword = async (targetUser: User) => {
     try {
       await sendFirebasePasswordReset(targetUser.email);
     } catch {
-      // Local fallback when Firebase Auth isn't configured
+      // Handled gracefully when offline/sandbox
     }
     notify(`Password reset email sent to ${targetUser.email}.`);
     storage.addLog({
@@ -95,8 +133,8 @@ export const AdminDashboardModal: React.FC<Props> = ({
       notify('You cannot change your own admin role.');
       return;
     }
-    if (targetUser.email.toLowerCase() === 'oharajoshua333@gmail.com' && targetUser.role === 'admin') {
-      notify('Primary root admin (oharajoshua333@gmail.com) is permanently protected.');
+    if (targetUser.email.toLowerCase() === ROOT_FOUNDER_EMAIL) {
+      notify(`Root Founder (${ROOT_FOUNDER_EMAIL}) is permanently protected.`);
       return;
     }
     const nextRole = targetUser.role === 'admin' ? 'user' : 'admin';
@@ -104,19 +142,22 @@ export const AdminDashboardModal: React.FC<Props> = ({
   };
 
   const executeToggleAdminRole = async (targetUser: User, newRole: 'user' | 'admin') => {
+    const nextStaffRole = newRole === 'admin' ? (targetUser.staffRole === 'user' ? 'moderator' : targetUser.staffRole) : 'user';
     try {
       await callCloudFunction('adminSetUserClaims', {
         targetUid: targetUser.uid,
         role: newRole,
+        staffRole: nextStaffRole,
         reason: `Role updated to ${newRole} by ${currentUser.email}`,
       });
     } catch {
-      // Local fallback
+      // Cloud Function fallback in local memory mirror
     }
 
     const updated: User = {
       ...targetUser,
       role: newRole,
+      staffRole: nextStaffRole,
       updatedAt: new Date().toISOString(),
     };
     storage.updateUserAsAdmin(updated);
@@ -144,7 +185,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
         reason: nextPremium ? 'Admin Granted Premium Override' : 'Admin Revoked Premium Override',
       });
     } catch {
-      // Local fallback
+      // Local mirror fallback
     }
 
     const updated: User = {
@@ -177,6 +218,10 @@ export const AdminDashboardModal: React.FC<Props> = ({
       notify('You cannot mute or ban your own account.');
       return;
     }
+    if (targetUser.email.toLowerCase() === ROOT_FOUNDER_EMAIL) {
+      notify(`Root Founder (${ROOT_FOUNDER_EMAIL}) cannot be muted or banned.`);
+      return;
+    }
     if (state === 'muted' || state === 'banned') {
       setPendingConfirm({ kind: 'status', target: targetUser, nextState: state, durationDays });
       return;
@@ -202,7 +247,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
         reason: nextStatus.reason,
       });
     } catch {
-      // Local fallback
+      // Local mirror fallback
     }
 
     const updated: User = {
@@ -239,6 +284,17 @@ export const AdminDashboardModal: React.FC<Props> = ({
     } else {
       await executeStatusChange(action.target, action.nextState, action.durationDays);
     }
+  };
+
+  const handleUpdateTicketStatus = async (ticket: FeedbackTicket, nextStatus: FeedbackStatus) => {
+    const notes =
+      ticketNotes[ticket.ticketId] !== undefined
+        ? ticketNotes[ticket.ticketId]
+        : ticket.adminNotes || '';
+    await storage.updateFeedbackTicketStatus(ticket.ticketId, nextStatus, notes, currentUser.uid);
+    setTickets([...storage.getFeedbackTickets()]);
+    setLogs(storage.getLogs());
+    notify(`Ticket #${ticket.ticketId.slice(-6)} marked as ${nextStatus.replace('_', ' ')}.`);
   };
 
   const handleAddRetailer = (e: React.FormEvent) => {
@@ -295,7 +351,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
     try {
       await callCloudFunction('moderateContent', { reportId, resolution });
     } catch {
-      // Local fallback
+      // Local mirror fallback
     }
     storage.resolveReportLocal(reportId, resolution, currentUser.uid);
     setReports(storage.getReports());
@@ -313,7 +369,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm safe-modal overflow-y-auto">
-      <div className="w-full max-w-4xl bg-[#FAF7F2] rounded-3xl shadow-2xl border border-[#C5A059]/30 overflow-hidden flex flex-col my-auto max-h-[92dvh] animate-in zoom-in-95 duration-200 relative">
+      <div className="w-full max-w-5xl bg-[#FAF7F2] rounded-3xl shadow-2xl border border-[#C5A059]/30 overflow-hidden flex flex-col my-auto max-h-[92dvh] animate-in zoom-in-95 duration-200 relative">
         {/* Explicit Confirmation Dialog */}
         {pendingConfirm && (
           <div className="absolute inset-0 z-30 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -329,7 +385,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
                   <p className="text-xs text-[#6B5E58] mt-1 leading-relaxed">
                     {pendingConfirm.kind === 'role'
                       ? pendingConfirm.nextRole === 'admin'
-                        ? `Grant full Admin privileges to ${pendingConfirm.target.displayName} (${pendingConfirm.target.email})?`
+                        ? `Grant Admin privileges to ${pendingConfirm.target.displayName} (${pendingConfirm.target.email})?`
                         : `Revoke Admin privileges from ${pendingConfirm.target.displayName} (${pendingConfirm.target.email})?`
                       : pendingConfirm.nextState === 'banned'
                       ? `Permanently ban ${pendingConfirm.target.displayName} (${pendingConfirm.target.email})? They will be blocked from signing in and posting.`
@@ -372,7 +428,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
                 {t.adminTitle}
               </h2>
               <p className="text-[11px] text-[#F3DFB0]">
-                User Roles, Structured Retailer Partners & Community Moderation
+                Executive Team Roles, Bug & Feedback Triage, Partner Stores & Community Safety
               </p>
             </div>
           </div>
@@ -390,7 +446,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => setActiveTab('users')}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] ${
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] shrink-0 ${
               activeTab === 'users' ? 'bg-[#3C2F2F] text-white' : 'text-[#5C4D4D] hover:bg-[#E6DDD0]'
             }`}
           >
@@ -399,10 +455,52 @@ export const AdminDashboardModal: React.FC<Props> = ({
               {t.tabUsers} ({users.length})
             </span>
           </button>
+
+          {canManageTeam && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('team')}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] shrink-0 ${
+                activeTab === 'team'
+                  ? 'bg-[#3C2F2F] text-white'
+                  : 'text-[#5C4D4D] hover:bg-[#E6DDD0]'
+              }`}
+            >
+              <Crown className="w-4 h-4 text-[#C5A059]" />
+              <span>Team & Owner Tags</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('feedback')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] shrink-0 ${
+              activeTab === 'feedback'
+                ? 'bg-[#3C2F2F] text-white'
+                : 'text-[#5C4D4D] hover:bg-[#E6DDD0]'
+            }`}
+          >
+            <Bug className="w-4 h-4" />
+            <span>Feedback & Bugs ({openTicketCount})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('reports')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] shrink-0 ${
+              activeTab === 'reports'
+                ? 'bg-[#3C2F2F] text-white'
+                : 'text-[#5C4D4D] hover:bg-[#E6DDD0]'
+            }`}
+          >
+            <Flag className="w-4 h-4" />
+            <span>Moderation ({reports.filter((r) => r.status === 'open').length})</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setActiveTab('retailers')}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] ${
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] shrink-0 ${
               activeTab === 'retailers'
                 ? 'bg-[#3C2F2F] text-white'
                 : 'text-[#5C4D4D] hover:bg-[#E6DDD0]'
@@ -413,22 +511,11 @@ export const AdminDashboardModal: React.FC<Props> = ({
               {t.tabRetailers} ({retailers.length})
             </span>
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('reports')}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] ${
-              activeTab === 'reports'
-                ? 'bg-[#3C2F2F] text-white'
-                : 'text-[#5C4D4D] hover:bg-[#E6DDD0]'
-            }`}
-          >
-            <Flag className="w-4 h-4" />
-            <span>Moderation ({reports.filter((r) => r.status === 'open').length})</span>
-          </button>
+
           <button
             type="button"
             onClick={() => setActiveTab('logs')}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] ${
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] shrink-0 ${
               activeTab === 'logs' ? 'bg-[#3C2F2F] text-white' : 'text-[#5C4D4D] hover:bg-[#E6DDD0]'
             }`}
           >
@@ -465,11 +552,11 @@ export const AdminDashboardModal: React.FC<Props> = ({
               </div>
 
               <div className="border border-[#D8CFC4] rounded-2xl overflow-x-auto bg-white shadow-xs">
-                <table className="w-full text-left text-xs min-w-[660px]">
+                <table className="w-full text-left text-xs min-w-[680px]">
                   <thead className="bg-[#F3EDE3] border-b border-[#E6DDD0] text-[#5C4D4D] uppercase font-bold">
                     <tr>
                       <th className="p-3">User Profile</th>
-                      <th className="p-3">Role & Claims</th>
+                      <th className="p-3">Role & Badges</th>
                       <th className="p-3">Premium Override</th>
                       <th className="p-3">Reset Pwd</th>
                       <th className="p-3 text-right">Moderation</th>
@@ -478,7 +565,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
                   <tbody className="divide-y divide-[#E6DDD0]">
                     {filteredUsers.map((u) => {
                       const isSelf = u.uid === currentUser.uid;
-                      const isRootAdmin = u.email.toLowerCase() === 'oharajoshua333@gmail.com';
+                      const isRootAdmin = u.email.toLowerCase() === ROOT_FOUNDER_EMAIL;
                       return (
                         <tr key={u.uid} className="hover:bg-[#FAF7F2]">
                           <td className="p-3">
@@ -495,12 +582,19 @@ export const AdminDashboardModal: React.FC<Props> = ({
                                 </div>
                               )}
                               <div>
-                                <p className="font-bold text-[#3C2F2F]">
-                                  {u.displayName}{' '}
-                                  {isSelf && (
-                                    <span className="text-[10px] font-bold text-[#B84A34]">(You)</span>
-                                  )}
-                                </p>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <p className="font-bold text-[#3C2F2F]">
+                                    {u.displayName}{' '}
+                                    {isSelf && (
+                                      <span className="text-[10px] font-bold text-[#B84A34]">(You)</span>
+                                    )}
+                                  </p>
+                                  <UserRoleBadges
+                                    ownerTag={u.ownerTag}
+                                    staffRole={u.staffRole}
+                                    customRoleBadge={u.customRoleBadge}
+                                  />
+                                </div>
                                 <p className="text-[10px] text-[#6B5E58]">
                                   @{u.username || 'unset'} • {u.email}
                                 </p>
@@ -516,23 +610,26 @@ export const AdminDashboardModal: React.FC<Props> = ({
                                     : 'bg-[#F3EDE3] text-[#5C4D4D]'
                                 }`}
                               >
-                                {u.role.toUpperCase()}
+                                {(u.staffRole && u.staffRole !== 'user'
+                                  ? u.staffRole.replace(/_/g, ' ')
+                                  : u.role
+                                ).toUpperCase()}
                               </span>
                               <button
                                 type="button"
                                 onClick={() => requestToggleAdminRole(u)}
-                                disabled={isSelf || (isRootAdmin && u.role === 'admin')}
+                                disabled={isSelf || isRootAdmin}
                                 title={
-                                  isSelf
+                                  isRootAdmin
+                                    ? 'Immutable Root Founder'
+                                    : isSelf
                                     ? 'Cannot demote your own admin session'
-                                    : isRootAdmin
-                                    ? 'Protected primary admin'
                                     : undefined
                                 }
                                 className="px-2 py-1 rounded text-[10px] font-bold border border-[#3C2F2F]/30 hover:bg-[#3C2F2F] hover:text-white transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                               >
                                 {isRootAdmin
-                                  ? 'Root Admin'
+                                  ? 'Founder Locked'
                                   : isSelf
                                   ? 'Self Protected'
                                   : u.role === 'admin'
@@ -567,8 +664,14 @@ export const AdminDashboardModal: React.FC<Props> = ({
                           <td className="p-3 text-right">
                             <select
                               value={u.status.state}
-                              disabled={isSelf}
-                              title={isSelf ? 'Cannot mute or ban your own account' : undefined}
+                              disabled={isSelf || isRootAdmin}
+                              title={
+                                isRootAdmin
+                                  ? 'Root Founder cannot be muted or banned'
+                                  : isSelf
+                                  ? 'Cannot mute or ban your own account'
+                                  : undefined
+                              }
                               onChange={(e) =>
                                 requestStatusChange(
                                   u,
@@ -589,6 +692,174 @@ export const AdminDashboardModal: React.FC<Props> = ({
                   </tbody>
                 </table>
               </div>
+            </div>
+          )}
+
+          {activeTab === 'team' && canManageTeam && (
+            <RoleManagementSection
+              currentUser={currentUser}
+              onUserUpdated={(updated) => {
+                setUsers(storage.getAllUsers());
+                setLogs(storage.getLogs());
+                if (updated.uid === currentUser.uid) onUpdateUser(updated);
+              }}
+            />
+          )}
+
+          {activeTab === 'feedback' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-[#6B5E58]">
+                  Member bug reports, feature requests, and account support tickets from{' '}
+                  <code className="font-mono text-[#3C2F2F]">feedback/&#123;ticketId&#125;</code>.
+                </p>
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: `All (${tickets.length})` },
+                      { id: 'open', label: `Open (${tickets.filter((x) => x.status === 'open').length})` },
+                      {
+                        id: 'in_progress',
+                        label: `In Progress (${tickets.filter((x) => x.status === 'in_progress').length})`,
+                      },
+                      {
+                        id: 'resolved',
+                        label: `Resolved (${tickets.filter((x) => x.status === 'resolved').length})`,
+                      },
+                    ] as const
+                  ).map((pill) => (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => setTicketFilter(pill.id)}
+                      className={`px-3 py-1.5 rounded-full text-[11px] font-bold cursor-pointer ${
+                        ticketFilter === pill.id
+                          ? 'bg-[#B84A34] text-white'
+                          : 'bg-white border border-[#D8CFC4] text-[#3C2F2F]'
+                      }`}
+                    >
+                      {pill.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredTickets.length === 0 ? (
+                <div className="p-10 text-center rounded-2xl bg-white border border-[#D8CFC4] text-xs text-[#6B5E58]">
+                  No feedback or bug tickets match this filter.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredTickets.map((tk) => {
+                    const noteVal =
+                      ticketNotes[tk.ticketId] !== undefined
+                        ? ticketNotes[tk.ticketId]
+                        : tk.adminNotes || '';
+                    return (
+                      <div
+                        key={tk.ticketId}
+                        className="p-4 rounded-2xl bg-white border border-[#D8CFC4] space-y-3"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="px-2 py-0.5 rounded bg-[#3C2F2F] text-[#F3DFB0] text-[10px] font-bold uppercase">
+                                {tk.category.replace('_', ' ')}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                  tk.status === 'resolved'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : tk.status === 'in_progress'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {tk.status.replace('_', ' ')}
+                              </span>
+                              <span className="text-xs font-bold text-[#3C2F2F]">
+                                @{tk.username} ({tk.userEmail})
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[#6B5E58] mt-1">
+                              Platform: <strong>{tk.platform}</strong> • v{tk.appVersion} • Viewport:{' '}
+                              <strong>{tk.viewport}</strong> • Route: <strong>{tk.currentRoute}</strong> •{' '}
+                              {new Date(tk.createdAt).toLocaleString()}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            {(
+                              [
+                                { id: 'open', label: 'Open' },
+                                { id: 'in_progress', label: 'In Progress' },
+                                { id: 'resolved', label: 'Resolved' },
+                              ] as const
+                            ).map((st) => (
+                              <button
+                                key={st.id}
+                                type="button"
+                                onClick={() => handleUpdateTicketStatus(tk, st.id)}
+                                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                  tk.status === st.id
+                                    ? 'bg-[#3C2F2F] text-white'
+                                    : 'bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] hover:border-[#3C2F2F]'
+                                }`}
+                              >
+                                {st.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <p className="text-xs text-[#3C2F2F] bg-[#FAF7F2] p-3 rounded-xl border border-[#EAE2D8] whitespace-pre-wrap leading-relaxed">
+                          {tk.message}
+                        </p>
+
+                        {tk.screenshotUrl && (
+                          <div>
+                            <a
+                              href={tk.screenshotUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-block"
+                            >
+                              <img
+                                src={tk.screenshotUrl}
+                                alt="Attached diagnostic screenshot"
+                                className="max-h-44 rounded-xl border border-[#D8CFC4] object-contain bg-[#FAF7F2]"
+                              />
+                            </a>
+                          </div>
+                        )}
+
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+                          <input
+                            type="text"
+                            maxLength={500}
+                            value={noteVal}
+                            onChange={(e) =>
+                              setTicketNotes((prev) => ({
+                                ...prev,
+                                [tk.ticketId]: e.target.value,
+                              }))
+                            }
+                            placeholder="Internal staff triage note..."
+                            className="flex-1 px-3 py-2 rounded-xl border border-[#D8CFC4] bg-[#FDFBF8] text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateTicketStatus(tk, tk.status)}
+                            className="px-3.5 py-2 rounded-xl bg-[#B84A34] hover:bg-[#9C3C29] text-white text-xs font-bold cursor-pointer shrink-0"
+                          >
+                            Save Note
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 

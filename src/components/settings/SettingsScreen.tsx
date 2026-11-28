@@ -16,6 +16,8 @@ import {
   Mail,
   KeyRound,
   ArrowLeft,
+  Crown,
+  RotateCcw,
 } from 'lucide-react';
 import {
   User,
@@ -23,6 +25,7 @@ import {
   ThemePreference,
   PostVisibility,
   CommentPermission,
+  canManageExecutiveTeam,
 } from '../../types';
 import { Language } from '../../i18n/translations';
 import { storage, validatePasswordStrength } from '../../services/storageService';
@@ -34,7 +37,10 @@ import {
   resendVerificationEmailFirebase,
 } from '../../lib/firebase';
 import { subscriptionService } from '../../services/subscriptionService';
+import { isNativePlatform } from '../../utils/platform';
 import { LegalTab } from '../legal/LegalModal';
+import { RoleManagementSection } from './RoleManagementSection';
+import { FeedbackModal } from './FeedbackModal';
 
 interface Props {
   user: User;
@@ -47,7 +53,7 @@ interface Props {
   onBack?: () => void;
 }
 
-type SettingsSection = 'account' | 'appearance' | 'privacy' | 'notifications' | 'data';
+type SettingsSection = 'account' | 'team' | 'appearance' | 'privacy' | 'notifications' | 'data';
 
 export const SettingsScreen: React.FC<Props> = ({
   user,
@@ -72,15 +78,15 @@ export const SettingsScreen: React.FC<Props> = ({
   const [deletePhrase, setDeletePhrase] = useState('');
   const [showDeleteBox, setShowDeleteBox] = useState(false);
 
-  // Bug report modal
+  // Bug & feedback modal
   const [showBugModal, setShowBugModal] = useState(false);
-  const [bugText, setBugText] = useState('');
 
   const [safetyTick, setSafetyTick] = useState(0);
   void safetyTick;
   const blockedUsers = storage.getBlockedUsers(user.uid);
   const mutedUsers = storage.getMutedUsers(user.uid);
   const entitlement = subscriptionService.getEntitlement(user);
+  const canManageTeam = canManageExecutiveTeam(user);
 
   const notify = (msg: string) => {
     setErrorMsg(null);
@@ -184,6 +190,9 @@ export const SettingsScreen: React.FC<Props> = ({
 
   const navSections: Array<{ id: SettingsSection; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'account', label: 'Account & Security', icon: Shield },
+    ...(canManageTeam
+      ? [{ id: 'team' as SettingsSection, label: 'Team Roles & Owner Tags', icon: Crown }]
+      : []),
     { id: 'appearance', label: 'Profile & Appearance', icon: Palette },
     { id: 'privacy', label: 'Privacy & Safety', icon: Lock },
     { id: 'notifications', label: 'Notifications & Reminders', icon: Bell },
@@ -444,6 +453,11 @@ export const SettingsScreen: React.FC<Props> = ({
                 </div>
               </div>
             </div>
+          )}
+
+          {/* EXECUTIVE TEAM ROLES & OWNER TAGS (Strictly visible to Head Admin / Co-Owner / Founder) */}
+          {section === 'team' && canManageTeam && (
+            <RoleManagementSection currentUser={user} onUserUpdated={onUpdateUser} />
           )}
 
           {/* 2. PROFILE & APPEARANCE */}
@@ -852,7 +866,7 @@ export const SettingsScreen: React.FC<Props> = ({
           {/* 5. DATA, MEMBERSHIP & LEGAL */}
           {section === 'data' && (
             <div className="space-y-4">
-              <div className="p-5 rounded-3xl bg-white border border-[#EAE2D8] flex items-center justify-between gap-3">
+              <div className="p-5 rounded-3xl bg-white border border-[#EAE2D8] flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="font-serif font-bold text-base text-[#3C2F2F]">Membership</h3>
                   <p className="text-xs text-[#6B5E58]">
@@ -862,9 +876,23 @@ export const SettingsScreen: React.FC<Props> = ({
                     </strong>
                   </p>
                 </div>
-                <span className="px-3 py-1.5 rounded-full bg-[#FAF7F2] border border-[#EAE2D8] text-xs font-bold text-[#3C2F2F]">
-                  {entitlement.isPremium ? 'Active' : 'Standard'}
-                </span>
+                <div className="flex items-center gap-2">
+                  {isNativePlatform() && subscriptionService.isNativeIapEnabled() && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await subscriptionService.restorePurchases(user);
+                        notify('Checked App Store / Play Store purchases.');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FAF7F2] border border-[#D8CFC4] text-xs font-bold text-[#3C2F2F] cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" /> Restore Purchases
+                    </button>
+                  )}
+                  <span className="px-3 py-1.5 rounded-full bg-[#FAF7F2] border border-[#EAE2D8] text-xs font-bold text-[#3C2F2F]">
+                    {entitlement.isPremium ? 'Active' : 'Standard'}
+                  </span>
+                </div>
               </div>
 
               <div className="p-5 rounded-3xl bg-white border border-[#EAE2D8] space-y-3">
@@ -930,47 +958,16 @@ export const SettingsScreen: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Help & Bug Report Modal */}
-      {showBugModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 safe-modal">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setShowBugModal(false);
-              setBugText('');
-              notify('Thank you! Your feedback has been received by the MEFE team.');
-            }}
-            className="w-full max-w-md bg-[#FAF7F2] rounded-3xl p-5 shadow-2xl border border-[#EAE2D8] space-y-4"
-          >
-            <h3 className="font-serif font-bold text-base text-[#3C2F2F] flex items-center gap-2">
-              <Bug className="w-4 h-4 text-[#B84A34]" /> Help & Report a Bug
-            </h3>
-            <textarea
-              rows={4}
-              required
-              value={bugText}
-              onChange={(e) => setBugText(e.target.value)}
-              placeholder="Describe what happened or how we can help..."
-              className="w-full p-3 rounded-xl border border-[#D8CFC4] bg-white text-sm"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowBugModal(false)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-[#6B5E58]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2 rounded-xl bg-[#B84A34] text-white text-xs font-bold cursor-pointer"
-              >
-                Send Feedback
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      {/* Structured Feedback & Bug Report Modal -> writes to feedback/{ticketId} */}
+      <FeedbackModal
+        isOpen={showBugModal}
+        user={user}
+        currentRoute="/settings"
+        onClose={() => setShowBugModal(false)}
+        onSubmitted={(ticketId) =>
+          notify(`Ticket #${ticketId.slice(-6)} received by the MEFE engineering team.`)
+        }
+      />
     </div>
   );
 };

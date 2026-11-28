@@ -1,19 +1,9 @@
-export interface CapacitorAppConfig {
-  appId: string;
-  appName: string;
-  webDir: string;
-  bundledWebRuntime?: boolean;
-  backgroundColor?: string;
-  ios?: Record<string, unknown>;
-  android?: Record<string, unknown>;
-  plugins?: Record<string, Record<string, unknown>>;
-}
+import type { CapacitorConfig } from '@capacitor/cli';
 
-const config: CapacitorAppConfig = {
+const config: CapacitorConfig = {
   appId: 'app.mefe.wardrobe',
   appName: 'MEFE',
   webDir: 'dist',
-  bundledWebRuntime: false,
   backgroundColor: '#FAF7F2',
   ios: {
     contentInset: 'automatic',
@@ -36,8 +26,11 @@ const config: CapacitorAppConfig = {
       resizeOnFullScreen: true,
     },
     StatusBar: {
-      style: 'DARK',
+      style: 'LIGHT',
       backgroundColor: '#FAF7F2',
+    },
+    PushNotifications: {
+      presentationOptions: ['badge', 'sound', 'alert'],
     },
   },
 };

@@ -1,6 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+
     function isSignedIn() {
       return request.auth != null;
     }
@@ -9,18 +10,44 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    function isRootFounder() {
+      return isSignedIn()
+        && ('email' in request.auth.token)
+        && request.auth.token.email == 'oharajoshua333@gmail.com';
+    }
+
     function isAdmin() {
-      return isSignedIn() && (
-        request.auth.token.role == 'admin' ||
-        request.auth.token.admin == true
+      return isRootFounder() || (
+        isSignedIn() && (
+          request.auth.token.role == 'admin' ||
+          request.auth.token.admin == true ||
+          (
+            ('staffRole' in request.auth.token) &&
+            request.auth.token.staffRole in ['head_admin', 'co_owner', 'head_of_content', 'moderator']
+          )
+        )
+      );
+    }
+
+    function isExecutiveAdmin() {
+      return isRootFounder() || (
+        isSignedIn() &&
+        ('staffRole' in request.auth.token) &&
+        request.auth.token.staffRole in ['head_admin', 'co_owner']
       );
     }
 
     function isNotBanned() {
-      return isSignedIn() && (
-        !('status' in request.auth.token) ||
-        request.auth.token.status != 'banned'
+      return isRootFounder() || (
+        isSignedIn() && (
+          !('status' in request.auth.token) ||
+          request.auth.token.status != 'banned'
+        )
       );
+    }
+
+    function isValidBio(data) {
+      return !('bio' in data) || (data.bio is string && data.bio.size() <= 200);
     }
 
     function isFollower(targetUid) {
@@ -28,16 +55,59 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/follows/$(request.auth.uid + '_' + targetUid));
     }
 
-    // Users & Private Subcollections
+    // Users & Owner-Only Subcollections
     match /users/{userId} {
+      // Public profiles readable by signed-in members (email lives in users/{uid}/private/account)
       allow read: if isSignedIn();
-      allow create: if isOwner(userId)
-        && request.resource.data.role == 'user'
-        && request.resource.data.isPremium == false;
-      allow update: if (isOwner(userId) && isNotBanned()
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'isPremium', 'status']))
-        || isAdmin();
-      allow delete: if isAdmin();
+
+      // Standard user self-creation OR Root Founder automatic bootstrap
+      allow create: if isOwner(userId) && isValidBio(request.resource.data) && (
+        (
+          request.resource.data.role == 'user' &&
+          (!('staffRole' in request.resource.data) || request.resource.data.staffRole == 'user') &&
+          (!('ownerTag' in request.resource.data) || request.resource.data.ownerTag == false) &&
+          request.resource.data.isPremium == false
+        )
+        || isRootFounder()
+      );
+
+      // Owner updates cannot mutate privileged fields; Root Founder cannot be demoted/banned by anyone
+      allow update: if isValidBio(request.resource.data) && (
+        (
+          isOwner(userId) &&
+          isNotBanned() &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'role',
+              'staffRole',
+              'ownerTag',
+              'customRoleBadge',
+              'isPremium',
+              'status'
+            ])
+            || isRootFounder()
+          )
+        )
+        || (
+          isAdmin() &&
+          // Never allow non-root admins to alter privileged fields unless Executive Admin,
+          // and never allow demoting/banning a Head Admin + Owner root record via client SDK
+          (
+            !(resource.data.staffRole == 'head_admin' && resource.data.ownerTag == true) ||
+            isRootFounder()
+          ) &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'role',
+              'staffRole',
+              'ownerTag',
+              'customRoleBadge'
+            ]) || isExecutiveAdmin()
+          )
+        )
+      );
+
+      allow delete: if isExecutiveAdmin();
 
       match /private/{docId} {
         allow read, write: if isOwner(userId) || isAdmin();
@@ -71,7 +141,7 @@ service cloud.firestore {
         && handle.matches('^[a-z0-9_.]{3,24}$')
         && request.resource.data.uid == request.auth.uid
         && !exists(/databases/$(database)/documents/usernames/$(handle));
-      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow delete: if (isSignedIn() && resource.data.uid == request.auth.uid) || isExecutiveAdmin();
       allow update: if false;
     }
 
@@ -99,25 +169,32 @@ service cloud.firestore {
         && (resource.data.requesterId == request.auth.uid || resource.data.targetId == request.auth.uid);
     }
 
-    // Private Closet & Journal
+    // Private Closet, Outfits & Mood Journal
     match /closet_items/{itemId} {
-      allow read, write: if isOwner(resource.data.userId) && isNotBanned();
-      allow create: if isOwner(request.resource.data.userId) && isNotBanned();
+      allow read, update, delete: if isOwner(resource.data.userId) && isNotBanned();
+      allow create: if isOwner(request.resource.data.userId) && isNotBanned()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 1
+        && request.resource.data.name.size() <= 120;
     }
 
     match /outfits/{outfitId} {
       allow read: if (isOwner(resource.data.userId) && isNotBanned())
         || (isSignedIn() && resource.data.isPublicLookbook == true);
-      allow create: if isOwner(request.resource.data.userId) && isNotBanned();
+      allow create: if isOwner(request.resource.data.userId) && isNotBanned()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 120;
       allow update, delete: if (isOwner(resource.data.userId) && isNotBanned()) || isAdmin();
     }
 
     match /journal_entries/{entryId} {
-      allow read, write: if isOwner(resource.data.userId) && isNotBanned();
-      allow create: if isOwner(request.resource.data.userId) && isNotBanned();
+      allow read, update, delete: if isOwner(resource.data.userId) && isNotBanned();
+      allow create: if isOwner(request.resource.data.userId) && isNotBanned()
+        && request.resource.data.entryText is string
+        && request.resource.data.entryText.size() <= 2000;
     }
 
-    // Social Posts, Likes & Comments
+    // Social Posts (caption <= 500), Likes & Comments (text <= 280)
     match /posts/{postId} {
       allow read: if isSignedIn() && (
         resource.data.visibility == 'everyone'
@@ -126,8 +203,20 @@ service cloud.firestore {
         || isAdmin()
       );
       allow create: if isSignedIn() && isNotBanned()
-        && request.resource.data.authorId == request.auth.uid;
-      allow update: if (isOwner(resource.data.authorId) && isNotBanned()) || isAdmin();
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.caption is string
+        && request.resource.data.caption.size() <= 500
+        && (
+          !('isEditorialFeatured' in request.resource.data) ||
+          request.resource.data.isEditorialFeatured == false ||
+          isAdmin()
+        );
+      allow update: if (
+        isOwner(resource.data.authorId) &&
+        isNotBanned() &&
+        request.resource.data.caption is string &&
+        request.resource.data.caption.size() <= 500
+      ) || isAdmin();
       allow delete: if isOwner(resource.data.authorId) || isAdmin();
 
       match /likes/{likerUid} {
@@ -138,22 +227,39 @@ service cloud.firestore {
       match /comments/{commentId} {
         allow read: if isSignedIn();
         allow create: if isSignedIn() && isNotBanned()
-          && request.resource.data.authorId == request.auth.uid;
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 280;
         allow delete: if isOwner(resource.data.authorId)
           || get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid
           || isAdmin();
       }
     }
 
-    // Reports, Retailers & Audit Logs
+    // Community Safety Reports
     match /reports/{reportId} {
       allow create: if isSignedIn() && isNotBanned()
         && request.resource.data.reporterId == request.auth.uid
-        && request.resource.data.status == 'open';
+        && request.resource.data.status == 'open'
+        && (!('details' in request.resource.data) || request.resource.data.details.size() <= 500);
       allow read, update: if isAdmin();
       allow delete: if false;
     }
 
+    // In-App Bug & Feedback Tickets (message <= 1000; owner create, admin read/triage)
+    match /feedback/{ticketId} {
+      allow create: if isSignedIn() && isNotBanned()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.message is string
+        && request.resource.data.message.size() >= 1
+        && request.resource.data.message.size() <= 1000
+        && request.resource.data.status == 'open';
+      allow read, update: if isAdmin();
+      allow delete: if isExecutiveAdmin();
+    }
+
+    // Partner Retailers & Immutable Admin Audit Logs
     match /retailers/{retailerId} {
       allow read: if isSignedIn();
       allow write: if isAdmin();

@@ -1,5 +1,32 @@
 export type UserRole = 'user' | 'admin';
 
+export type StaffRole =
+  | 'head_admin'
+  | 'co_owner'
+  | 'head_of_content'
+  | 'moderator'
+  | 'user';
+
+export const ROOT_FOUNDER_EMAIL = 'oharajoshua333@gmail.com';
+
+export function isStaffRoleAdmin(staffRole?: StaffRole | null): boolean {
+  return (
+    staffRole === 'head_admin' ||
+    staffRole === 'co_owner' ||
+    staffRole === 'head_of_content' ||
+    staffRole === 'moderator'
+  );
+}
+
+export function canManageExecutiveTeam(user?: {
+  email?: string;
+  staffRole?: StaffRole;
+} | null): boolean {
+  if (!user) return false;
+  if ((user.email || '').trim().toLowerCase() === ROOT_FOUNDER_EMAIL) return true;
+  return user.staffRole === 'head_admin' || user.staffRole === 'co_owner';
+}
+
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type CurrencyCode = 'USD' | 'EUR' | 'GBP' | 'CAD';
 export type PostVisibility = 'everyone' | 'followers' | 'only_me';
@@ -27,9 +54,9 @@ export interface UserSettings {
   };
   notifications: {
     dailyMoodReminderEnabled: boolean;
-    dailyMoodReminderTime: string; // e.g., "20:00"
+    dailyMoodReminderTime: string;
     outfitPlanReminderEnabled: boolean;
-    outfitPlanReminderTime: string; // e.g., "21:00"
+    outfitPlanReminderTime: string;
     likes: boolean;
     comments: boolean;
     newFollowers: boolean;
@@ -48,12 +75,12 @@ export type StudioModelId =
 export type AvatarMode = 'preset' | 'preset_with_face' | 'custom_fullbody';
 
 export interface FaceTransform {
-  x: number; // % offset from model head center (-25..25)
-  y: number; // % offset from model head center (-25..25)
-  scale: number; // 0.5..1.8
-  rotation: number; // degrees (-30..30)
-  brightness: number; // 0.7..1.3
-  warmth: number; // -20..20
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+  brightness: number;
+  warmth: number;
 }
 
 export interface AvatarConfig {
@@ -64,7 +91,6 @@ export interface AvatarConfig {
   faceTransform?: FaceTransform;
   customBodyUrl?: string | null;
   customBodyStoragePath?: string | null;
-  // Legacy optional fields kept for backward compatibility
   hairStyleId?: string | null;
   hairColor?: string;
   skinToneHex?: string;
@@ -92,7 +118,10 @@ export interface User {
   onboardingCompleted: boolean;
   emailVerified?: boolean;
   authProviders?: Array<'password' | 'google.com' | 'apple.com'>;
-  role: UserRole;
+  role: UserRole; // 'admin' whenever staffRole is head_admin | co_owner | head_of_content | moderator
+  staffRole: StaffRole;
+  ownerTag: boolean;
+  customRoleBadge: string | null;
   isPremium: boolean;
   status: UserStatus;
   avatarConfig: AvatarConfig;
@@ -101,7 +130,7 @@ export interface User {
   followersCount: number;
   followingCount: number;
   streakCount: number;
-  lastCheckInDate: string | null; // YYYY-MM-DD
+  lastCheckInDate: string | null;
   acceptedGuidelinesAt?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -171,10 +200,13 @@ export interface EquippedOverride {
 }
 
 export interface OutfitItemPlacement {
-  x: number;
-  y: number;
+  x: number; // % offset relative to stage width
+  y: number; // % offset relative to stage height
   zIndex: number;
   scale: number;
+  scaleX?: number;
+  scaleY?: number;
+  rotation?: number;
 }
 
 export interface Outfit {
@@ -183,7 +215,7 @@ export interface Outfit {
   name: string;
   itemIds: string[];
   moodTarget: string;
-  scheduledDates: string[]; // YYYY-MM-DD
+  scheduledDates: string[];
   isPublicLookbook: boolean;
   equippedOverrides?: Record<string, EquippedOverride>;
   avatarCanvasState?: Record<string, OutfitItemPlacement>;
@@ -194,10 +226,10 @@ export interface Outfit {
 }
 
 export interface JournalEntry {
-  journalId: string; // ${userId}_${YYYY-MM-DD}
+  journalId: string;
   userId: string;
-  date: string; // YYYY-MM-DD
-  moodScore: number; // 1-10
+  date: string;
+  moodScore: number;
   emotionsLogged: string[];
   outfitId: string | null;
   wornItemIds: string[];
@@ -225,6 +257,8 @@ export interface PostComment {
   authorDisplayName: string;
   authorUsername: string;
   authorPhotoURL: string | null;
+  authorOwnerTag?: boolean;
+  authorRoleBadge?: string | null;
   text: string;
   createdAt: string;
 }
@@ -235,7 +269,10 @@ export interface Post {
   authorDisplayName: string;
   authorUsername: string;
   authorPhotoURL: string | null;
+  authorOwnerTag?: boolean;
+  authorRoleBadge?: string | null;
   visibility: PostVisibility;
+  isEditorialFeatured?: boolean;
   mediaUrl?: string | null;
   mediaStoragePath?: string | null;
   caption: string;
@@ -254,7 +291,7 @@ export interface Post {
 }
 
 export interface FollowRecord {
-  id: string; // ${followerId}_${followingId}
+  id: string;
   followerId: string;
   followingId: string;
   followerDisplayName: string;
@@ -267,7 +304,7 @@ export interface FollowRecord {
 }
 
 export interface FollowRequestRecord {
-  id: string; // ${requesterId}_${targetId}
+  id: string;
   requesterId: string;
   targetId: string;
   requesterDisplayName: string;
@@ -339,6 +376,29 @@ export interface ContentReport {
   resolvedAt: string | null;
 }
 
+export type FeedbackCategory = 'bug' | 'feature_request' | 'account' | 'other';
+export type FeedbackStatus = 'open' | 'in_progress' | 'resolved';
+
+export interface FeedbackTicket {
+  ticketId: string;
+  userId: string;
+  username: string;
+  userEmail?: string;
+  category: FeedbackCategory;
+  message: string; // max 1000 chars
+  screenshotUrl: string | null;
+  screenshotStoragePath?: string | null;
+  appVersion: string;
+  platform: 'web' | 'ios' | 'android';
+  viewport: string;
+  currentRoute: string;
+  status: FeedbackStatus;
+  adminNotes?: string;
+  reviewedBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Retailer {
   retailerId: string;
   name: string;
@@ -362,14 +422,20 @@ export interface AdminAuditLog {
     | 'RETAILER_UPDATE'
     | 'SET_ADMIN'
     | 'REMOVE_ADMIN'
+    | 'SET_STAFF_ROLE'
+    | 'SET_OWNER_TAG'
     | 'RESET_DATA'
     | 'MODERATE_CONTENT'
+    | 'FEEDBACK_TRIAGE'
     | 'DELETE_ACCOUNT'
     | 'PASSWORD_RESET';
   details: {
     durationDays?: number;
     reason: string;
     priorStatus?: string;
+    staffRole?: StaffRole;
+    ownerTag?: boolean;
+    customRoleBadge?: string | null;
   };
   timestamp: string;
 }

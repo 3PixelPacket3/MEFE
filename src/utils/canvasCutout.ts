@@ -1,104 +1,183 @@
 /**
  * Zero-AI Pure HTML5 Canvas Backdrop Removal & Studio Asset Transparency Cache.
- * Uses an iterative Int32Array stack flood-fill (never recursive) from perimeter
- * pixels with 1-2px anti-aliased edge feathering and white-halo defringing.
+ *
+ * Engineered specifically for studio fashion photography & cyclorama backdrops:
+ * 1. Row-aware per-scanline border color estimation (handles vertical cyclorama lighting falloff
+ *    from bright ceiling white to soft floor shadow without misclassifying cream garments!).
+ * 2. Chroma / Warmth protection (weights R-B warmth & HSV saturation 3.2x so ivory/cream wool,
+ *    beige tank tops, and fair skin highlights are NEVER eroded into holes).
+ * 3. Sobel 3x3 edge-gradient barrier so flood-fill halts cleanly at crisp garment seams/hems.
+ * 4. Iterative Int32Array stack flood-fill (never recursive) + 1-2px anti-aliased edge feathering.
  */
 
 export interface CutoutOptions {
-  /** Euclidean RGB tolerance from sampled backdrop color (default 36, range 8..90) */
+  /** Chroma-weighted distance tolerance from scanline backdrop color (default 26, range 8..90) */
   tolerance?: number;
-  /** Soft edge feathering radius in pixels (default 2, range 0..3) */
+  /** Soft edge feathering radius in pixels (default 1, range 0..3) */
   feather?: number;
   /** Optional bounding-box trim for isolated garments */
   trim?: boolean;
+  /** Also knock out enclosed pure-neutral white holes (e.g. between trouser legs) */
+  knockoutEnclosedPureWhite?: boolean;
   /** Maximum canvas dimension for fast interactive processing (default 1024) */
   maxDimension?: number;
 }
 
+interface RowBackdropSample {
+  leftR: number;
+  leftG: number;
+  leftB: number;
+  rightR: number;
+  rightG: number;
+  rightB: number;
+}
+
 /**
- * Computes average backdrop RGB from the 4 corners + evenly sampled perimeter pixels.
+ * Estimates per-scanline left and right cyclorama backdrop colors so vertical studio
+ * lighting gradients are tracked accurately row-by-row.
  */
-function samplePerimeterColor(
+function buildRowBackdropProfile(
   data: Uint8ClampedArray,
   width: number,
   height: number
-): [number, number, number] {
-  const samples: Array<[number, number, number]> = [];
-  const pushPixel = (x: number, y: number) => {
-    const idx = (y * width + x) * 4;
-    if (data[idx + 3] < 20) return;
-    samples.push([data[idx], data[idx + 1], data[idx + 2]]);
-  };
+): RowBackdropSample[] {
+  const cornerIdxTL = (Math.min(4, height - 1) * width + Math.min(4, width - 1)) * 4;
+  const fallbackR = data[cornerIdxTL] || 250;
+  const fallbackG = data[cornerIdxTL + 1] || 250;
+  const fallbackB = data[cornerIdxTL + 2] || 248;
 
-  // Corners (weighted heavier)
-  const inset = Math.min(4, Math.floor(Math.min(width, height) / 20));
-  for (let i = 0; i < 3; i++) {
-    pushPixel(inset, inset);
-    pushPixel(width - 1 - inset, inset);
-    pushPixel(inset, height - 1 - inset);
-    pushPixel(width - 1 - inset, height - 1 - inset);
+  const rows: RowBackdropSample[] = new Array(height);
+  let prevLR = fallbackR;
+  let prevLG = fallbackG;
+  let prevLB = fallbackB;
+  let prevRR = fallbackR;
+  let prevRG = fallbackG;
+  let prevRB = fallbackB;
+
+  const margin = Math.min(6, Math.max(1, Math.floor(width * 0.015)));
+
+  for (let y = 0; y < height; y++) {
+    const pL = (y * width + margin) * 4;
+    const pR = (y * width + (width - 1 - margin)) * 4;
+
+    const lR = data[pL];
+    const lG = data[pL + 1];
+    const lB = data[pL + 2];
+    const lChroma = Math.max(lR, lG, lB) - Math.min(lR, lG, lB);
+    const lBright = (lR + lG + lB) / 3;
+
+    // Only accept border sample as backdrop if it is low-chroma studio neutral/light
+    if (lBright > 195 && lChroma < 18) {
+      prevLR = Math.round(prevLR * 0.7 + lR * 0.3);
+      prevLG = Math.round(prevLG * 0.7 + lG * 0.3);
+      prevLB = Math.round(prevLB * 0.7 + lB * 0.3);
+    }
+
+    const rR = data[pR];
+    const rG = data[pR + 1];
+    const rB = data[pR + 2];
+    const rChroma = Math.max(rR, rG, rB) - Math.min(rR, rG, rB);
+    const rBright = (rR + rG + rB) / 3;
+
+    if (rBright > 195 && rChroma < 18) {
+      prevRR = Math.round(prevRR * 0.7 + rR * 0.3);
+      prevRG = Math.round(prevRG * 0.7 + rG * 0.3);
+      prevRB = Math.round(prevRB * 0.7 + rB * 0.3);
+    }
+
+    rows[y] = {
+      leftR: prevLR,
+      leftG: prevLG,
+      leftB: prevLB,
+      rightR: prevRR,
+      rightG: prevRG,
+      rightB: prevRB,
+    };
   }
 
-  // Perimeter samples
-  const stepX = Math.max(1, Math.floor(width / 24));
-  const stepY = Math.max(1, Math.floor(height / 24));
-  for (let x = 0; x < width; x += stepX) {
-    pushPixel(x, 0);
-    pushPixel(x, height - 1);
-  }
-  for (let y = 0; y < height; y += stepY) {
-    pushPixel(0, y);
-    pushPixel(width - 1, y);
-  }
-
-  if (samples.length === 0) return [255, 255, 255];
-
-  // Use median-ish bright cluster (studio backgrounds are typically uniform near-white/cream)
-  let rSum = 0;
-  let gSum = 0;
-  let bSum = 0;
-  for (const [r, g, b] of samples) {
-    rSum += r;
-    gSum += g;
-    bSum += b;
-  }
-  return [
-    Math.round(rSum / samples.length),
-    Math.round(gSum / samples.length),
-    Math.round(bSum / samples.length),
-  ];
-}
-
-function colorDistSq(
-  r1: number,
-  g1: number,
-  b1: number,
-  r2: number,
-  g2: number,
-  b2: number
-): number {
-  const dr = r1 - r2;
-  const dg = g1 - g2;
-  const db = b1 - b2;
-  return dr * dr + dg * dg + db * db;
+  return rows;
 }
 
 /**
- * Applies soft 1-2px edge feathering and subtle fringe darkening along the newly cut boundary
- * so studio subjects sit crisply on cream or espresso dark surfaces with zero harsh white halo.
+ * Computes 3x3 Sobel gradient magnitude combining luma and R-B warmth so crisp garment
+ * silhouettes act as natural barriers against flood-fill bleed.
  */
+function computeEdgeMagnitude(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number
+): Uint16Array {
+  const total = width * height;
+  const signal = new Float32Array(total);
+  for (let i = 0; i < total; i++) {
+    const p = i * 4;
+    const r = data[p];
+    const g = data[p + 1];
+    const b = data[p + 2];
+    // Combine luminance + amplified warm chroma (R - B) so cream-on-white edges stand out sharply
+    signal[i] = 0.299 * r + 0.587 * g + 0.114 * b + Math.abs(r - b) * 1.8;
+  }
+
+  const edges = new Uint16Array(total);
+  for (let y = 1; y < height - 1; y++) {
+    const rowOff = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const i = rowOff + x;
+      const tl = signal[i - width - 1];
+      const tc = signal[i - width];
+      const tr = signal[i - width + 1];
+      const ml = signal[i - 1];
+      const mr = signal[i + 1];
+      const bl = signal[i + width - 1];
+      const bc = signal[i + width];
+      const br = signal[i + width + 1];
+
+      const gx = -tl + tr - 2 * ml + 2 * mr - bl + br;
+      const gy = -tl - 2 * tc - tr + bl + 2 * bc + br;
+      edges[i] = Math.min(65535, Math.round(Math.hypot(gx, gy)));
+    }
+  }
+  return edges;
+}
+
+/**
+ * Chroma-protected perceptual distance between pixel RGB and expected backdrop RGB.
+ * Warm cream wool, ivory silk, beige rib-knit, and fair skin carry distinct R-B warmth
+ * and saturation that separates them cleanly from neutral studio white/grey cycloramas.
+ */
+function chromaProtectedDistSq(
+  r: number,
+  g: number,
+  b: number,
+  bgR: number,
+  bgG: number,
+  bgB: number
+): number {
+  const dr = r - bgR;
+  const dg = g - bgG;
+  const db = b - bgB;
+
+  const pixWarmth = r - b;
+  const bgWarmth = bgR - bgB;
+  const dWarmth = (pixWarmth - bgWarmth) * 3.1;
+
+  const pixSat = Math.max(r, g, b) - Math.min(r, g, b);
+  const bgSat = Math.max(bgR, bgG, bgB) - Math.min(bgR, bgG, bgB);
+  const dSat = Math.max(0, pixSat - bgSat) * 2.4;
+
+  return dr * dr + dg * dg + db * db + dWarmth * dWarmth + dSat * dSat;
+}
+
 function featherCutoutBoundary(
   data: Uint8ClampedArray,
   removedMask: Uint8Array,
   width: number,
   height: number,
-  featherRadius: number,
-  bgColor: [number, number, number]
+  featherRadius: number
 ): void {
   if (featherRadius <= 0) return;
 
   const total = width * height;
-  // Distance map: 0 = removed background, 1..featherRadius = edge band, 255 = deep foreground
   const dist = new Uint8Array(total);
   dist.fill(255);
 
@@ -112,7 +191,6 @@ function featherCutoutBoundary(
     } else if (data[i * 4 + 3] > 0) {
       const x = i % width;
       const y = (i - x) / width;
-      // Check if 4-connected to a removed background pixel
       if (
         (x > 0 && removedMask[i - 1] === 1) ||
         (x < width - 1 && removedMask[i + 1] === 1) ||
@@ -125,7 +203,6 @@ function featherCutoutBoundary(
     }
   }
 
-  // Multi-source BFS up to featherRadius
   while (head < tail) {
     const idx = queue[head++];
     const d = dist[idx];
@@ -139,7 +216,7 @@ function featherCutoutBoundary(
       dist[idx - 1] = nextD;
       queue[tail++] = idx - 1;
     }
-    if (x < width - 1 && dist[idx + 1] > nextD) {
+    if (x > 0 && x < width - 1 && dist[idx + 1] > nextD) {
       dist[idx + 1] = nextD;
       queue[tail++] = idx + 1;
     }
@@ -153,33 +230,27 @@ function featherCutoutBoundary(
     }
   }
 
-  const [bgR, bgG, bgB] = bgColor;
   for (let i = 0; i < total; i++) {
     const d = dist[i];
     if (d >= 1 && d <= featherRadius) {
       const p = i * 4;
       const curA = data[p + 3];
       if (curA === 0) continue;
-
-      const factor = d / (featherRadius + 0.65);
-      // Reduce opacity more strongly on pixels that are still close in color to the backdrop
-      const cDist = Math.sqrt(colorDistSq(data[p], data[p + 1], data[p + 2], bgR, bgG, bgB));
-      const colorBias = Math.min(1, cDist / 90);
-      const nextAlpha = Math.round(curA * (0.35 * factor + 0.65 * Math.min(1, factor + colorBias * 0.45)));
-      data[p + 3] = Math.max(0, Math.min(255, nextAlpha));
+      const alphaFactor = Math.min(1, (d + 0.35) / (featherRadius + 0.65));
+      data[p + 3] = Math.round(curA * alphaFactor);
     }
   }
 }
 
 /**
- * Iterative stack-based flood-fill starting from the 4 corners and perimeter pixels.
- * Removes contiguous solid studio white/near-white backdrops deterministically with zero AI.
+ * Iterative stack-based flood-fill starting from the 4 corners and perimeter pixels,
+ * using row-aware cyclorama background tracking, chroma protection, and Sobel edge barriers.
  */
 export function removeSolidBackground(
   canvas: HTMLCanvasElement,
   options: CutoutOptions = {}
 ): HTMLCanvasElement {
-  const tolerance = options.tolerance ?? 22;
+  const tolerance = options.tolerance ?? 26;
   const feather = options.feather ?? 1;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return canvas;
@@ -191,15 +262,27 @@ export function removeSolidBackground(
   const data = imgData.data;
   const total = width * height;
 
-  const [bgR, bgG, bgB] = samplePerimeterColor(data, width, height);
-  const tolSq = tolerance * tolerance * 3;
-  // Tight local neighbor similarity prevents bleeding into cream fabrics or skin highlights
-  const localTolSq = Math.pow(Math.max(10, tolerance * 0.55), 2) * 3;
+  const rowBg = buildRowBackdropProfile(data, width, height);
+  const edges = computeEdgeMagnitude(data, width, height);
+
+  // Scale tolerance squared for our chroma-expanded metric
+  const tolSq = tolerance * tolerance * 3.2;
+  const edgeBarrier = Math.max(42, Math.round(tolerance * 2.1));
 
   const visited = new Uint8Array(total);
   const removed = new Uint8Array(total);
   const stack = new Int32Array(total);
   let sp = 0;
+
+  const getExpectedBg = (x: number, y: number): [number, number, number] => {
+    const row = rowBg[y];
+    const t = width > 1 ? x / (width - 1) : 0;
+    return [
+      Math.round(row.leftR * (1 - t) + row.rightR * t),
+      Math.round(row.leftG * (1 - t) + row.rightG * t),
+      Math.round(row.leftB * (1 - t) + row.rightB * t),
+    ];
+  };
 
   const seedIfMatches = (x: number, y: number) => {
     const idx = y * width + x;
@@ -211,15 +294,20 @@ export function removeSolidBackground(
       stack[sp++] = idx;
       return;
     }
-    const dSq = colorDistSq(data[p], data[p + 1], data[p + 2], bgR, bgG, bgB);
-    const isNearWhite = data[p] > 244 && data[p + 1] > 243 && data[p + 2] > 240;
-    if (dSq <= tolSq * 1.1 || isNearWhite) {
+    const [bgR, bgG, bgB] = getExpectedBg(x, y);
+    const dSq = chromaProtectedDistSq(data[p], data[p + 1], data[p + 2], bgR, bgG, bgB);
+    const isPureNeutralWhite =
+      data[p] >= 249 &&
+      data[p + 1] >= 249 &&
+      data[p + 2] >= 247 &&
+      Math.max(data[p], data[p + 1], data[p + 2]) - Math.min(data[p], data[p + 1], data[p + 2]) <= 5;
+
+    if (dSq <= tolSq * 1.15 || isPureNeutralWhite) {
       visited[idx] = 1;
       stack[sp++] = idx;
     }
   };
 
-  // Seed 4 corners & entire perimeter
   for (let x = 0; x < width; x++) {
     seedIfMatches(x, 0);
     seedIfMatches(x, height - 1);
@@ -232,17 +320,13 @@ export function removeSolidBackground(
   while (sp > 0) {
     const idx = stack[--sp];
     const p = idx * 4;
-    const curR = data[p];
-    const curG = data[p + 1];
-    const curB = data[p + 2];
-
     data[p + 3] = 0;
     removed[idx] = 1;
 
     const x = idx % width;
     const y = (idx - x) / width;
 
-    const tryPush = (nIdx: number) => {
+    const tryPush = (nIdx: number, nx: number, ny: number) => {
       if (visited[nIdx]) return;
       const np = nIdx * 4;
       if (data[np + 3] < 15) {
@@ -250,38 +334,54 @@ export function removeSolidBackground(
         stack[sp++] = nIdx;
         return;
       }
-      const dBg = colorDistSq(data[np], data[np + 1], data[np + 2], bgR, bgG, bgB);
-      if (dBg <= tolSq) {
-        visited[nIdx] = 1;
-        stack[sp++] = nIdx;
-        return;
-      }
-      // Subtle lighting gradient allowance without eroding cream garments or fair skin highlights
-      const dLocal = colorDistSq(data[np], data[np + 1], data[np + 2], curR, curG, curB);
-      if (dBg <= tolSq * 1.35 && dLocal <= localTolSq) {
+
+      const nr = data[np];
+      const ng = data[np + 1];
+      const nb = data[np + 2];
+      const [bgR, bgG, bgB] = getExpectedBg(nx, ny);
+      const dBg = chromaProtectedDistSq(nr, ng, nb, bgR, bgG, bgB);
+
+      // Pure flat white always passes; otherwise halt at sharp Sobel garment edges
+      if (dBg <= 36 || (dBg <= tolSq && edges[nIdx] <= edgeBarrier)) {
         visited[nIdx] = 1;
         stack[sp++] = nIdx;
       }
     };
 
-    if (x > 0) tryPush(idx - 1);
-    if (x < width - 1) tryPush(idx + 1);
-    if (y > 0) tryPush(idx - width);
-    if (y < height - 1) tryPush(idx + width);
+    if (x > 0) tryPush(idx - 1, x - 1, y);
+    if (x < width - 1) tryPush(idx + 1, x + 1, y);
+    if (y > 0) tryPush(idx - width, x, y - 1);
+    if (y < height - 1) tryPush(idx + width, x, y + 1);
   }
 
-  featherCutoutBoundary(data, removed, width, height, feather, [bgR, bgG, bgB]);
+  // Knock out enclosed pure neutral studio-white pockets (e.g. between sleeve & torso or legs)
+  // while strictly preserving warm cream/ivory fabrics (which have R - B >= 10).
+  if (options.knockoutEnclosedPureWhite) {
+    for (let i = 0; i < total; i++) {
+      if (removed[i]) continue;
+      const p = i * 4;
+      const r = data[p];
+      const g = data[p + 1];
+      const b = data[p + 2];
+      const sat = Math.max(r, g, b) - Math.min(r, g, b);
+      if (r >= 251 && g >= 251 && b >= 250 && sat <= 3 && edges[i] < 28) {
+        data[p + 3] = 0;
+        removed[i] = 1;
+      }
+    }
+  }
+
+  featherCutoutBoundary(data, removed, width, height, feather);
   ctx.putImageData(imgData, 0, 0);
 
   if (options.trim) {
-    return trimTransparentCanvas(canvas, 6);
+    return trimTransparentCanvas(canvas, 4);
   }
   return canvas;
 }
 
 /**
  * Iterative Magic Wand flood-fill starting from an arbitrary canvas pixel coordinate (x, y).
- * Knocks out contiguous pixels matching the tapped pixel's color.
  */
 export function removeRegionAtPoint(
   canvas: HTMLCanvasElement,
@@ -289,7 +389,7 @@ export function removeRegionAtPoint(
   startY: number,
   options: CutoutOptions = {}
 ): HTMLCanvasElement {
-  const tolerance = options.tolerance ?? 32;
+  const tolerance = options.tolerance ?? 28;
   const feather = options.feather ?? 1;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return canvas;
@@ -309,7 +409,7 @@ export function removeRegionAtPoint(
   const targetR = data[sp0];
   const targetG = data[sp0 + 1];
   const targetB = data[sp0 + 2];
-  const tolSq = tolerance * tolerance * 3;
+  const tolSq = tolerance * tolerance * 3.2;
 
   const visited = new Uint8Array(total);
   const removed = new Uint8Array(total);
@@ -332,7 +432,14 @@ export function removeRegionAtPoint(
       if (visited[nIdx]) return;
       const np = nIdx * 4;
       if (data[np + 3] < 10) return;
-      const dSq = colorDistSq(data[np], data[np + 1], data[np + 2], targetR, targetG, targetB);
+      const dSq = chromaProtectedDistSq(
+        data[np],
+        data[np + 1],
+        data[np + 2],
+        targetR,
+        targetG,
+        targetB
+      );
       if (dSq <= tolSq) {
         visited[nIdx] = 1;
         stack[sp++] = nIdx;
@@ -345,17 +452,17 @@ export function removeRegionAtPoint(
     if (y < height - 1) tryPush(idx + width);
   }
 
-  featherCutoutBoundary(data, removed, width, height, feather, [targetR, targetG, targetB]);
+  featherCutoutBoundary(data, removed, width, height, feather);
   ctx.putImageData(imgData, 0, 0);
   return canvas;
 }
 
 /**
- * Crops excess transparent padding around a cutout canvas so garments snap tightly onto anchors.
+ * Crops excess transparent padding around a cutout canvas so garments map tightly onto body landmarks.
  */
 export function trimTransparentCanvas(
   source: HTMLCanvasElement,
-  padding = 6
+  padding = 4
 ): HTMLCanvasElement {
   const ctx = source.getContext('2d', { willReadFrequently: true });
   if (!ctx) return source;
@@ -370,7 +477,7 @@ export function trimTransparentCanvas(
 
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      if (data[(y * width + x) * 4 + 3] > 20) {
+      if (data[(y * width + x) * 4 + 3] > 24) {
         if (x < minX) minX = x;
         if (y < minY) minY = y;
         if (x > maxX) maxX = x;
@@ -407,20 +514,16 @@ export function loadImageElement(src: string): Promise<HTMLImageElement> {
   });
 }
 
-// In-memory blob URL cache for studio2d models & starter garments
+// Versioned in-memory blob URL cache for studio2d models & starter garments
 const transparentAssetCache = new Map<string, Promise<string>>();
 
-/**
- * Loads a studio image (e.g. bodies/*.jpg or starter/*.jpg), runs pure-canvas white backdrop
- * removal, and caches the resulting transparent blob URL in memory for instant reuse.
- */
 export function loadTransparentStudioAsset(
   url: string,
   options: CutoutOptions = {}
 ): Promise<string> {
-  const cacheKey = `${url}::t=${options.tolerance ?? 36}::f=${options.feather ?? 2}::trim=${Boolean(
+  const cacheKey = `v3::${url}::t=${options.tolerance ?? 26}::f=${options.feather ?? 1}::trim=${Boolean(
     options.trim
-  )}::max=${options.maxDimension ?? 960}`;
+  )}::enc=${Boolean(options.knockoutEnclosedPureWhite)}::max=${options.maxDimension ?? 960}`;
 
   const existing = transparentAssetCache.get(cacheKey);
   if (existing) return existing;
@@ -441,13 +544,14 @@ export function loadTransparentStudioAsset(
       ctx.drawImage(img, 0, 0, w, h);
 
       const processed = removeSolidBackground(canvas, {
-        tolerance: options.tolerance ?? 36,
-        feather: options.feather ?? 2,
+        tolerance: options.tolerance ?? 26,
+        feather: options.feather ?? 1,
         trim: options.trim ?? false,
+        knockoutEnclosedPureWhite: options.knockoutEnclosedPureWhite ?? false,
       });
 
       const blob = await new Promise<Blob | null>((resolve) =>
-        processed.toBlob((b) => resolve(b), 'image/webp', 0.9)
+        processed.toBlob((b) => resolve(b), 'image/webp', 0.92)
       );
       if (blob) {
         return URL.createObjectURL(blob);

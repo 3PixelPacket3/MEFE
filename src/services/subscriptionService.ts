@@ -1,5 +1,5 @@
 import { User } from '../types';
-import { getPlatformName, isNativePlatform } from '../utils/platform';
+import { getPlatform, isNativePlatform } from '../utils/platform';
 
 export interface SubscriptionEntitlement {
   isPremium: boolean;
@@ -43,11 +43,25 @@ export const MEFE_PLANS: OfferingPlan[] = [
 
 /**
  * Entitlements service prepared for RevenueCat (StoreKit 2 on iOS & Google Play Billing on Android)
- * while strictly preserving Admin Dashboard `isPremium` override.
+ * while strictly honoring Apple App Store Guideline 3.1.1 (no external checkout links in native shells)
+ * and preserving Admin Dashboard `isPremium` / `ownerTag` overrides.
  */
 export const subscriptionService = {
+  isNativeIapEnabled(): boolean {
+    return import.meta.env.VITE_NATIVE_IAP_ENABLED === 'true';
+  },
+
+  /**
+   * Apple App Store Guideline 3.1.1 guard:
+   * Never display external web checkout or upgrade links inside native iOS/Android builds.
+   */
+  canShowExternalUpgradeUi(): boolean {
+    if (isNativePlatform()) return false;
+    return true;
+  },
+
   getEntitlement(user: User): SubscriptionEntitlement {
-    if (user.isPremium || user.role === 'admin') {
+    if (user.isPremium || user.role === 'admin' || user.ownerTag) {
       return {
         isPremium: true,
         tier: 'admin_override',
@@ -56,7 +70,7 @@ export const subscriptionService = {
       };
     }
 
-    const platform = getPlatformName();
+    const platform = getPlatform();
     return {
       isPremium: false,
       tier: 'free',
@@ -75,7 +89,7 @@ export const subscriptionService = {
   },
 
   isRevenueCatConfigured(): boolean {
-    const platform = getPlatformName();
+    const platform = getPlatform();
     if (platform === 'ios') return Boolean(import.meta.env.VITE_REVENUECAT_IOS_KEY);
     if (platform === 'android') return Boolean(import.meta.env.VITE_REVENUECAT_ANDROID_KEY);
     return false;

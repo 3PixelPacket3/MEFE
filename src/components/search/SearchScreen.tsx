@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { User, Post, ClosetItem, Outfit } from '../../types';
 import { storage } from '../../services/storageService';
+import { UserRoleBadges } from '../common/UserRoleBadges';
 
 interface Props {
   query: string;
@@ -168,9 +169,16 @@ export const SearchScreen: React.FC<Props> = ({
                       )}
                     </div>
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-[#3C2F2F] truncate">
-                        {person.displayName}
-                      </p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-sm font-bold text-[#3C2F2F] truncate">
+                          {person.displayName}
+                        </p>
+                        <UserRoleBadges
+                          ownerTag={person.ownerTag}
+                          staffRole={person.staffRole}
+                          customRoleBadge={person.customRoleBadge}
+                        />
+                      </div>
                       <p className="text-xs text-[#6B5E58] truncate">
                         @{person.username || person.displayNameLower}
                       </p>

@@ -11,12 +11,16 @@ import {
   onSnapshot,
   runTransaction,
   writeBatch,
+  arrayUnion,
   Unsubscribe,
 } from 'firebase/firestore';
 import { db, auth, isFirebaseConfigured, callCloudFunction } from '../lib/firebase';
 import { deleteStorageFileByPath } from '../utils/imageUtils';
 import {
   User,
+  StaffRole,
+  ROOT_FOUNDER_EMAIL,
+  isStaffRoleAdmin,
   ClosetItem,
   Outfit,
   JournalEntry,
@@ -25,6 +29,8 @@ import {
   Retailer,
   AdminAuditLog,
   ContentReport,
+  FeedbackTicket,
+  FeedbackStatus,
   FollowRecord,
   FollowRequestRecord,
   NotificationItem,
@@ -34,27 +40,46 @@ import {
   DEFAULT_AVATAR_CONFIG,
 } from '../types';
 
-const KEYS = {
-  USERS: 'mefe_v21_users',
-  SESSION_UID: 'mefe_v21_session_uid',
-  CREDENTIALS: 'mefe_v21_credentials',
-  USERNAMES: 'mefe_v21_usernames',
-  CLOSET: 'mefe_v21_closet',
-  OUTFITS: 'mefe_v21_outfits',
-  JOURNALS: 'mefe_v21_journals',
-  POSTS: 'mefe_v21_posts',
-  FOLLOWS: 'mefe_v21_follows',
-  FOLLOW_REQUESTS: 'mefe_v21_follow_requests',
-  NOTIFICATIONS: 'mefe_v21_notifications',
-  BOOKMARKS: 'mefe_v21_bookmarks',
-  BLOCKS: 'mefe_v21_blocks',
-  MUTES: 'mefe_v21_mutes',
-  REPORTS: 'mefe_v21_reports',
-  RETAILERS: 'mefe_v21_retailers',
-  LOGS: 'mefe_v21_audit_logs',
-};
-
 export const USERNAME_REGEX = /^[a-z0-9_.]{3,24}$/;
+
+export interface PasswordStrengthResult {
+  minLength: boolean;
+  hasUpper: boolean;
+  hasLower: boolean;
+  hasNumber: boolean;
+  hasSymbol: boolean;
+  hasSpecial: boolean;
+  isValid: boolean;
+}
+
+export function validatePasswordStrength(password: string): PasswordStrengthResult {
+  const minLength = password.length >= 8;
+  const hasUpper = /[A-Z]/.test(password);
+  const hasLower = /[a-z]/.test(password);
+  const hasNumber = /[0-9]/.test(password);
+  const hasSymbol = /[^A-Za-z0-9]/.test(password);
+  return {
+    minLength,
+    hasUpper,
+    hasLower,
+    hasNumber,
+    hasSymbol,
+    hasSpecial: hasSymbol,
+    isValid: minLength && hasUpper && hasLower && hasNumber && hasSymbol,
+  };
+}
+
+export interface RealtimeSubscriptions {
+  onUserUpdated: (user: User) => void;
+  onClosetItems: (items: ClosetItem[]) => void;
+  onOutfits: (outfits: Outfit[]) => void;
+  onJournals: (entries: JournalEntry[]) => void;
+  onPosts: (posts: Post[]) => void;
+  onNotifications: (items: NotificationItem[]) => void;
+  onBookmarks: (items: BookmarkItem[]) => void;
+  onFollowRequests: (items: FollowRequestRecord[]) => void;
+  onRetailers: (retailers: Retailer[]) => void;
+}
 
 const DEFAULT_RETAILERS: Retailer[] = [
   {
@@ -115,6 +140,12 @@ const DEFAULT_RETAILERS: Retailer[] = [
   },
 ];
 
+function getLocalDateKey(date = new Date()): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`;
+}
+
 async function hashSecret(input: string): Promise<string> {
   if (typeof crypto !== 'undefined' && crypto.subtle) {
     const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
@@ -122,66 +153,62 @@ async function hashSecret(input: string): Promise<string> {
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
   }
-  // Fallback deterministic hash if SubtleCrypto unavailable
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return `h_${(h >>> 0).toString(16)}`;
+  return input;
 }
 
-export function validatePasswordStrength(password: string) {
+/**
+ * Enforces immutable Root Founder privileges for oharajoshua333@gmail.com
+ * on every user hydration and profile write.
+ */
+function enforceRootFounderInvariants(user: User): User {
+  if ((user.email || '').trim().toLowerCase() === ROOT_FOUNDER_EMAIL) {
+    return {
+      ...user,
+      role: 'admin',
+      staffRole: 'head_admin',
+      ownerTag: true,
+      customRoleBadge: user.customRoleBadge || 'Head Admin',
+      isPremium: true,
+      status: { state: 'active', until: null, reason: '' },
+    };
+  }
+  const normalizedStaff: StaffRole =
+    user.staffRole || (user.role === 'admin' ? 'moderator' : 'user');
   return {
-    minLength: password.length >= 8,
-    hasUpper: /[A-Z]/.test(password),
-    hasLower: /[a-z]/.test(password),
-    hasNumber: /\d/.test(password),
-    hasSpecial: /[^A-Za-z0-9]/.test(password),
-    get isValid() {
-      return this.minLength && this.hasUpper && this.hasLower && this.hasNumber && this.hasSpecial;
-    },
+    ...user,
+    staffRole: normalizedStaff,
+    role: isStaffRoleAdmin(normalizedStaff) ? 'admin' : 'user',
+    ownerTag: Boolean(user.ownerTag),
+    customRoleBadge: user.customRoleBadge ?? null,
   };
 }
 
-function getLocalDateKey(d: Date = new Date()): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-    d.getDate()
-  ).padStart(2, '0')}`;
-}
-
-export interface RealtimeSubscriptions {
-  onUserUpdated: (user: User) => void;
-  onClosetItems: (items: ClosetItem[]) => void;
-  onOutfits: (outfits: Outfit[]) => void;
-  onJournals: (entries: JournalEntry[]) => void;
-  onPosts: (posts: Post[]) => void;
-  onNotifications: (items: NotificationItem[]) => void;
-  onBookmarks: (items: BookmarkItem[]) => void;
-  onFollowRequests: (reqs: FollowRequestRecord[]) => void;
-  onRetailers: (retailers: Retailer[]) => void;
-}
-
+/**
+ * Cloud-First Persistence Engine.
+ * Zero localStorage data persistence — 100% of production persistence runs through
+ * Cloud Firestore (with persistentLocalCache multi-tab IndexedDB) & Firebase Storage.
+ * Keeps a lightweight volatile in-memory state mirror for instant synchronous UI selectors
+ * (and unconfigured CI/preview testing when VITE_FIREBASE_API_KEY is unset).
+ */
 class CloudStorageEngine {
-  private get<T>(key: string, fallback: T): T {
-    try {
-      if (typeof localStorage === 'undefined') return fallback;
-      const raw = localStorage.getItem(key);
-      if (!raw) return fallback;
-      return JSON.parse(raw) as T;
-    } catch {
-      return fallback;
-    }
-  }
-
-  private set<T>(key: string, value: T): void {
-    try {
-      if (typeof localStorage === 'undefined') return;
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch {
-      // Ignore storage quota warnings
-    }
-  }
+  private sessionUid: string | null = null;
+  private users: User[] = [];
+  private credentials: Record<string, { uid: string; hash: string }> = {};
+  private usernames: Record<string, string> = {};
+  private closet: ClosetItem[] = [];
+  private outfits: Outfit[] = [];
+  private journals: JournalEntry[] = [];
+  private posts: Post[] = [];
+  private follows: FollowRecord[] = [];
+  private followRequests: FollowRequestRecord[] = [];
+  private notifications: NotificationItem[] = [];
+  private bookmarks: Record<string, BookmarkItem[]> = {};
+  private blocks: Record<string, SafetyUserEntry[]> = {};
+  private mutes: Record<string, SafetyUserEntry[]> = {};
+  private reports: ContentReport[] = [];
+  private feedbackTickets: FeedbackTicket[] = [];
+  private retailers: Retailer[] = [...DEFAULT_RETAILERS];
+  private logs: AdminAuditLog[] = [];
 
   private isCloudActive(uid?: string): boolean {
     return Boolean(
@@ -193,13 +220,22 @@ class CloudStorageEngine {
   }
 
   public init(): void {
-    if (typeof localStorage === 'undefined') return;
-    if (!localStorage.getItem(KEYS.RETAILERS)) {
-      this.set(KEYS.RETAILERS, DEFAULT_RETAILERS);
+    // Purge any legacy localStorage persistence keys from earlier prototypes
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const legacyPrefixes = ['mefe_v21_', 'mefe_v2_', 'mefe_users', 'mefe_closet', 'mefe_posts'];
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const k = localStorage.key(i);
+          if (k && legacyPrefixes.some((p) => k.startsWith(p))) {
+            localStorage.removeItem(k);
+          }
+        }
+      } catch {
+        // Ignore restricted storage contexts
+      }
     }
   }
 
-  // Build canonical User object adhering strictly to users/{uid} schema
   private buildNewUser(params: {
     uid: string;
     email: string;
@@ -209,11 +245,11 @@ class CloudStorageEngine {
     provider: 'password' | 'google.com' | 'apple.com';
   }): User {
     const cleanEmail = params.email.trim().toLowerCase();
-    const isRootAdmin = cleanEmail === 'oharajoshua333@gmail.com';
+    const isRootFounder = cleanEmail === ROOT_FOUNDER_EMAIL;
     const name = (params.displayName?.trim() || cleanEmail.split('@')[0] || 'Member').slice(0, 40);
     const now = new Date().toISOString();
 
-    return {
+    return enforceRootFounderInvariants({
       uid: params.uid,
       email: cleanEmail,
       username: '',
@@ -231,8 +267,11 @@ class CloudStorageEngine {
       onboardingCompleted: false,
       emailVerified: params.emailVerified ?? params.provider !== 'password',
       authProviders: [params.provider],
-      role: isRootAdmin ? 'admin' : 'user',
-      isPremium: isRootAdmin,
+      role: isRootFounder ? 'admin' : 'user',
+      staffRole: isRootFounder ? 'head_admin' : 'user',
+      ownerTag: isRootFounder,
+      customRoleBadge: isRootFounder ? 'Head Admin' : null,
+      isPremium: isRootFounder,
       status: { state: 'active', until: null, reason: '' },
       avatarConfig: { ...DEFAULT_AVATAR_CONFIG },
       settings: structuredClone(DEFAULT_USER_SETTINGS),
@@ -244,39 +283,31 @@ class CloudStorageEngine {
       acceptedGuidelinesAt: null,
       createdAt: now,
       updatedAt: now,
-    };
+    });
   }
 
-  // Session Management (Strict Auth Gate — returns null if unauthenticated)
   public getSessionUser(): User | null {
-    const uid = this.get<string | null>(KEYS.SESSION_UID, null);
-    if (!uid) return null;
-    const users = this.get<User[]>(KEYS.USERS, []);
-    return users.find((u) => u.uid === uid) || null;
+    if (!this.sessionUid) return null;
+    return this.users.find((u) => u.uid === this.sessionUid) || null;
   }
 
   public setSessionUid(uid: string | null): void {
-    if (!uid) {
-      localStorage.removeItem(KEYS.SESSION_UID);
-    } else {
-      this.set(KEYS.SESSION_UID, uid);
-    }
+    this.sessionUid = uid;
   }
 
+  // Volatile in-memory auth fallback used ONLY when VITE_FIREBASE_API_KEY is unconfigured in dev/QA
   public async registerWithPasswordLocal(
     email: string,
     password: string,
     displayName: string
   ): Promise<User> {
     const cleanEmail = email.trim().toLowerCase();
-    const creds = this.get<Record<string, { uid: string; hash: string }>>(KEYS.CREDENTIALS, {});
-    if (creds[cleanEmail]) {
+    if (this.credentials[cleanEmail]) {
       throw new Error('An account with this email already exists. Please sign in instead.');
     }
     const uid = `u_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const hash = await hashSecret(`${cleanEmail}:${password}`);
-    creds[cleanEmail] = { uid, hash };
-    this.set(KEYS.CREDENTIALS, creds);
+    this.credentials[cleanEmail] = { uid, hash };
 
     const user = this.buildNewUser({
       uid,
@@ -285,28 +316,19 @@ class CloudStorageEngine {
       emailVerified: false,
       provider: 'password',
     });
-    const users = this.get<User[]>(KEYS.USERS, []);
-    this.set(KEYS.USERS, [...users, user]);
+    this.persistUserMemory(user);
     this.setSessionUid(uid);
     return user;
   }
 
   public async signInWithPasswordLocal(email: string, password: string): Promise<User> {
     const cleanEmail = email.trim().toLowerCase();
-    const creds = this.get<Record<string, { uid: string; hash: string }>>(KEYS.CREDENTIALS, {});
-    const record = creds[cleanEmail];
-    if (!record) {
-      throw new Error('Incorrect email or password');
-    }
+    const record = this.credentials[cleanEmail];
+    if (!record) throw new Error('Incorrect email or password');
     const hash = await hashSecret(`${cleanEmail}:${password}`);
-    if (hash !== record.hash) {
-      throw new Error('Incorrect email or password');
-    }
-    const users = this.get<User[]>(KEYS.USERS, []);
-    const user = users.find((u) => u.uid === record.uid);
-    if (!user) {
-      throw new Error('Incorrect email or password');
-    }
+    if (hash !== record.hash) throw new Error('Incorrect email or password');
+    const user = this.users.find((u) => u.uid === record.uid);
+    if (!user) throw new Error('Incorrect email or password');
     if (user.status.state === 'banned') {
       throw new Error('This account has been suspended.');
     }
@@ -316,9 +338,8 @@ class CloudStorageEngine {
 
   public async verifyPasswordLocal(email: string, password: string): Promise<boolean> {
     const cleanEmail = email.trim().toLowerCase();
-    const creds = this.get<Record<string, { uid: string; hash: string }>>(KEYS.CREDENTIALS, {});
-    const record = creds[cleanEmail];
-    if (!record) return true; // OAuth accounts don't have local password
+    const record = this.credentials[cleanEmail];
+    if (!record) return true;
     const hash = await hashSecret(`${cleanEmail}:${password}`);
     return hash === record.hash;
   }
@@ -329,17 +350,14 @@ class CloudStorageEngine {
     newPassword: string
   ): Promise<void> {
     const cleanEmail = email.trim().toLowerCase();
-    const creds = this.get<Record<string, { uid: string; hash: string }>>(KEYS.CREDENTIALS, {});
-    const record = creds[cleanEmail];
-    if (!record) {
-      throw new Error('Password change is available for email/password accounts.');
-    }
+    const record = this.credentials[cleanEmail];
+    if (!record) throw new Error('Password change is available for email/password accounts.');
     const currHash = await hashSecret(`${cleanEmail}:${currentPassword}`);
-    if (currHash !== record.hash) {
-      throw new Error('Current password is incorrect.');
-    }
-    creds[cleanEmail] = { uid: record.uid, hash: await hashSecret(`${cleanEmail}:${newPassword}`) };
-    this.set(KEYS.CREDENTIALS, creds);
+    if (currHash !== record.hash) throw new Error('Current password is incorrect.');
+    this.credentials[cleanEmail] = {
+      uid: record.uid,
+      hash: await hashSecret(`${cleanEmail}:${newPassword}`),
+    };
   }
 
   public async upsertAuthenticatedUser(profile: {
@@ -351,8 +369,8 @@ class CloudStorageEngine {
     provider: 'password' | 'google.com' | 'apple.com';
   }): Promise<User> {
     let user: User | null = null;
+    const isRootFounder = profile.email.trim().toLowerCase() === ROOT_FOUNDER_EMAIL;
 
-    // Fetch from Firestore first when cloud is active
     if (this.isCloudActive(profile.uid) && db) {
       try {
         const snap = await getDoc(doc(db, 'users', profile.uid));
@@ -360,7 +378,7 @@ class CloudStorageEngine {
         if (snap.exists()) {
           const pubData = snap.data() as Partial<User>;
           const privData = privSnap.exists() ? (privSnap.data() as { email?: string }) : {};
-          user = {
+          user = enforceRootFounderInvariants({
             ...this.buildNewUser(profile),
             ...pubData,
             email: privData.email || profile.email,
@@ -383,78 +401,157 @@ class CloudStorageEngine {
               ...DEFAULT_AVATAR_CONFIG,
               ...(pubData.avatarConfig || {}),
             },
-          };
+          });
         }
       } catch {
-        // Fallback to local cache
+        // Firestore offline cache will hydrate via onSnapshot
       }
     }
 
-    const users = this.get<User[]>(KEYS.USERS, []);
     if (!user) {
       user =
-        users.find((u) => u.uid === profile.uid) ||
-        users.find((u) => u.email.toLowerCase() === profile.email.toLowerCase()) ||
+        this.users.find((u) => u.uid === profile.uid) ||
+        this.users.find((u) => u.email.toLowerCase() === profile.email.toLowerCase()) ||
         this.buildNewUser(profile);
     }
 
     if (profile.emailVerified) {
       user.emailVerified = true;
     }
+    user = enforceRootFounderInvariants(user);
 
-    const exists = users.some((u) => u.uid === user!.uid);
-    this.set(
-      KEYS.USERS,
-      exists ? users.map((u) => (u.uid === user!.uid ? user! : u)) : [...users, user]
-    );
+    this.persistUserMemory(user);
     this.setSessionUid(user.uid);
 
-    // Ensure user doc + private account doc exist in Firestore
     if (this.isCloudActive(user.uid) && db) {
-      const { email, ...publicDoc } = user;
-      setDoc(doc(db, 'users', user.uid), publicDoc, { merge: true }).catch(() => {});
+      const {
+        email,
+        role: _r,
+        staffRole: _sr,
+        ownerTag: _ot,
+        customRoleBadge: _cb,
+        isPremium: _p,
+        status: _s,
+        ...safePublicDoc
+      } = user;
+
+      // Root founder bootstrap:firestore.rules explicitly permits oharajoshua333@gmail.com
+      // to bootstrap Head Admin + Owner Tag on own profile document, and we also sync Custom Claims.
+      const docPayload = isRootFounder
+        ? {
+            ...safePublicDoc,
+            role: 'admin',
+            staffRole: 'head_admin',
+            ownerTag: true,
+            customRoleBadge: user.customRoleBadge || 'Head Admin',
+            isPremium: true,
+            status: { state: 'active', until: null, reason: '' },
+          }
+        : safePublicDoc;
+
+      setDoc(doc(db, 'users', user.uid), docPayload, { merge: true }).catch(() => {});
       setDoc(
         doc(db, 'users', user.uid, 'private', 'account'),
-        { email, updatedAt: new Date().toISOString() },
+        { email, notifications: user.settings.notifications, updatedAt: new Date().toISOString() },
         { merge: true }
       ).catch(() => {});
+
+      if (isRootFounder) {
+        callCloudFunction('adminSetUserClaims', {
+          targetUid: user.uid,
+          staffRole: 'head_admin',
+          role: 'admin',
+          ownerTag: true,
+          customRoleBadge: user.customRoleBadge || 'Head Admin',
+          isPremium: true,
+          reason: 'Root Founder automatic bootstrap',
+        }).catch(() => {});
+      }
     }
 
     return user;
+  }
+
+  public async registerDeviceFcmToken(uid: string, token: string): Promise<void> {
+    if (!token || !this.isCloudActive(uid) || !db) return;
+    await setDoc(
+      doc(db, 'users', uid, 'private', 'account'),
+      {
+        fcmTokens: arrayUnion(token),
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    ).catch(() => {});
   }
 
   public signOutLocal(): void {
     this.setSessionUid(null);
   }
 
-  // Silent Always-On Real-Time Firestore Subscriptions
+  // Real-time Firestore Subscriptions
   public subscribeRealtime(uid: string, cb: RealtimeSubscriptions): Unsubscribe {
     if (!this.isCloudActive(uid) || !db) {
       return () => {};
     }
 
+    const firestore = db;
     const unsubs: Unsubscribe[] = [];
 
     try {
       // User profile
       unsubs.push(
-        onSnapshot(doc(db, 'users', uid), (snap) => {
+        onSnapshot(doc(firestore, 'users', uid), (snap) => {
           if (snap.exists()) {
             const current = this.getUserByUid(uid);
-            const merged = { ...(current || {}), ...(snap.data() as Partial<User>) } as User;
-            this.persistUserLocal(merged);
+            const merged = enforceRootFounderInvariants({
+              ...(current || {}),
+              ...(snap.data() as Partial<User>),
+            } as User);
+            this.persistUserMemory(merged);
             cb.onUserUpdated(merged);
           }
         })
       );
 
+      // Blocks & Mutes subcollections so feed filtering stays live across devices
+      unsubs.push(
+        onSnapshot(collection(firestore, 'users', uid, 'blocks'), (snap) => {
+          this.blocks[uid] = snap.docs.map((d) => d.data() as SafetyUserEntry);
+          cb.onPosts(this.getVisibleFeedPosts(uid));
+        })
+      );
+      unsubs.push(
+        onSnapshot(collection(firestore, 'users', uid, 'mutes'), (snap) => {
+          this.mutes[uid] = snap.docs.map((d) => d.data() as SafetyUserEntry);
+          cb.onPosts(this.getVisibleFeedPosts(uid));
+        })
+      );
+
+      // Follows involving current user
+      unsubs.push(
+        onSnapshot(
+          query(collection(firestore, 'follows'), where('followerId', '==', uid)),
+          (snap) => {
+            const outgoing = snap.docs.map((d) => d.data() as FollowRecord);
+            const others = this.follows.filter((f) => f.followerId !== uid);
+            this.follows = [...outgoing, ...others];
+            cb.onPosts(this.getVisibleFeedPosts(uid));
+          },
+          () => {}
+        )
+      );
+
       // Closet items
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'closet_items'), where('userId', '==', uid), orderBy('createdAt', 'desc')),
+          query(
+            collection(firestore, 'closet_items'),
+            where('userId', '==', uid),
+            orderBy('createdAt', 'desc')
+          ),
           (snap) => {
             const list = snap.docs.map((d) => d.data() as ClosetItem);
-            this.replaceUserScopedLocal(KEYS.CLOSET, uid, 'userId', list);
+            this.closet = [...list, ...this.closet.filter((c) => c.userId !== uid)];
             cb.onClosetItems(list);
           },
           () => {}
@@ -464,10 +561,14 @@ class CloudStorageEngine {
       // Outfits
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'outfits'), where('userId', '==', uid), orderBy('createdAt', 'desc')),
+          query(
+            collection(firestore, 'outfits'),
+            where('userId', '==', uid),
+            orderBy('createdAt', 'desc')
+          ),
           (snap) => {
             const list = snap.docs.map((d) => d.data() as Outfit);
-            this.replaceUserScopedLocal(KEYS.OUTFITS, uid, 'userId', list);
+            this.outfits = [...list, ...this.outfits.filter((o) => o.userId !== uid)];
             cb.onOutfits(list);
           },
           () => {}
@@ -477,10 +578,14 @@ class CloudStorageEngine {
       // Journal entries
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'journal_entries'), where('userId', '==', uid), orderBy('date', 'desc')),
+          query(
+            collection(firestore, 'journal_entries'),
+            where('userId', '==', uid),
+            orderBy('date', 'desc')
+          ),
           (snap) => {
             const list = snap.docs.map((d) => d.data() as JournalEntry);
-            this.replaceUserScopedLocal(KEYS.JOURNALS, uid, 'userId', list);
+            this.journals = [...list, ...this.journals.filter((j) => j.userId !== uid)];
             cb.onJournals(list);
           },
           () => {}
@@ -491,16 +596,37 @@ class CloudStorageEngine {
       unsubs.push(
         onSnapshot(
           query(
-            collection(db, 'posts'),
+            collection(firestore, 'posts'),
             where('visibility', '==', 'everyone'),
             orderBy('createdAt', 'desc')
           ),
           (snap) => {
-            const list = snap.docs.map((d) => d.data() as Post);
-            if (list.length > 0) {
-              this.set(KEYS.POSTS, list);
-              cb.onPosts(this.getVisibleFeedPosts(uid));
-            }
+            const publicPosts = snap.docs.map((d) => d.data() as Post);
+            const byId = new Map<string, Post>();
+            this.posts.forEach((p) => byId.set(p.postId, p));
+            publicPosts.forEach((p) => byId.set(p.postId, p));
+            this.posts = Array.from(byId.values());
+            cb.onPosts(this.getVisibleFeedPosts(uid));
+          },
+          () => {}
+        )
+      );
+
+      // Own posts (including followers-only & only_me)
+      unsubs.push(
+        onSnapshot(
+          query(
+            collection(firestore, 'posts'),
+            where('authorId', '==', uid),
+            orderBy('createdAt', 'desc')
+          ),
+          (snap) => {
+            const ownPosts = snap.docs.map((d) => d.data() as Post);
+            const byId = new Map<string, Post>();
+            this.posts.filter((p) => p.authorId !== uid).forEach((p) => byId.set(p.postId, p));
+            ownPosts.forEach((p) => byId.set(p.postId, p));
+            this.posts = Array.from(byId.values());
+            cb.onPosts(this.getVisibleFeedPosts(uid));
           },
           () => {}
         )
@@ -510,12 +636,15 @@ class CloudStorageEngine {
       unsubs.push(
         onSnapshot(
           query(
-            collection(db, 'users', uid, 'notifications'),
+            collection(firestore, 'users', uid, 'notifications'),
             orderBy('createdAt', 'desc')
           ),
           (snap) => {
             const list = snap.docs.map((d) => d.data() as NotificationItem);
-            this.replaceUserScopedLocal(KEYS.NOTIFICATIONS, uid, 'recipientId', list);
+            this.notifications = [
+              ...list,
+              ...this.notifications.filter((n) => n.recipientId !== uid),
+            ];
             cb.onNotifications(list);
           },
           () => {}
@@ -525,12 +654,10 @@ class CloudStorageEngine {
       // Bookmarks subcollection
       unsubs.push(
         onSnapshot(
-          collection(db, 'users', uid, 'bookmarks'),
+          collection(firestore, 'users', uid, 'bookmarks'),
           (snap) => {
             const list = snap.docs.map((d) => d.data() as BookmarkItem);
-            const map = this.get<Record<string, BookmarkItem[]>>(KEYS.BOOKMARKS, {});
-            map[uid] = list;
-            this.set(KEYS.BOOKMARKS, map);
+            this.bookmarks[uid] = list;
             cb.onBookmarks(list);
           },
           () => {}
@@ -541,13 +668,17 @@ class CloudStorageEngine {
       unsubs.push(
         onSnapshot(
           query(
-            collection(db, 'follow_requests'),
+            collection(firestore, 'follow_requests'),
             where('targetId', '==', uid),
             where('status', '==', 'pending'),
             orderBy('createdAt', 'desc')
           ),
           (snap) => {
             const list = snap.docs.map((d) => d.data() as FollowRequestRecord);
+            this.followRequests = [
+              ...list,
+              ...this.followRequests.filter((r) => r.targetId !== uid),
+            ];
             cb.onFollowRequests(list);
           },
           () => {}
@@ -557,13 +688,13 @@ class CloudStorageEngine {
       // Retailers
       unsubs.push(
         onSnapshot(
-          collection(db, 'retailers'),
+          collection(firestore, 'retailers'),
           (snap) => {
             const list = snap.docs
               .map((d) => d.data() as Retailer)
               .sort((a, b) => a.priorityOrder - b.priorityOrder);
             if (list.length > 0) {
-              this.set(KEYS.RETAILERS, list);
+              this.retailers = list;
               cb.onRetailers(list);
             }
           },
@@ -571,41 +702,52 @@ class CloudStorageEngine {
         )
       );
     } catch {
-      // Silent fallback
+      // Offline cache handles seamless fallback
     }
 
     return () => unsubs.forEach((u) => u());
   }
 
-  private replaceUserScopedLocal<T extends object>(
-    key: string,
-    uid: string,
-    ownerField: keyof T,
-    nextUserDocs: T[]
-  ) {
-    const all = this.get<T[]>(key, []);
-    const others = all.filter((d) => String(d[ownerField]) !== uid);
-    this.set(key, [...nextUserDocs, ...others]);
-  }
-
-  private persistUserLocal(user: User): void {
-    const users = this.get<User[]>(KEYS.USERS, []);
-    const exists = users.some((u) => u.uid === user.uid);
-    this.set(KEYS.USERS, exists ? users.map((u) => (u.uid === user.uid ? user : u)) : [...users, user]);
+  private persistUserMemory(user: User): void {
+    const clean = enforceRootFounderInvariants(user);
+    const exists = this.users.some((u) => u.uid === clean.uid);
+    this.users = exists
+      ? this.users.map((u) => (u.uid === clean.uid ? clean : u))
+      : [...this.users, clean];
   }
 
   // Users & Atomic Unique @username Registry
   public getAllUsers(): User[] {
-    return this.get<User[]>(KEYS.USERS, []);
+    return this.users;
   }
 
   public getUserByUid(uid: string): User | null {
-    return this.getAllUsers().find((u) => u.uid === uid) || null;
+    return this.users.find((u) => u.uid === uid) || null;
   }
 
   public getUserByUsername(username: string): User | null {
     const clean = username.trim().toLowerCase().replace(/^@/, '');
-    return this.getAllUsers().find((u) => u.usernameLower === clean) || null;
+    return this.users.find((u) => u.usernameLower === clean) || null;
+  }
+
+  public async fetchUserByUsernameCloud(username: string): Promise<User | null> {
+    const clean = username.trim().toLowerCase().replace(/^@/, '');
+    const cached = this.getUserByUsername(clean);
+    if (cached) return cached;
+    if (this.isCloudActive() && db) {
+      try {
+        const q = query(collection(db, 'users'), where('usernameLower', '==', clean));
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+          const u = enforceRootFounderInvariants(snap.docs[0].data() as User);
+          this.persistUserMemory(u);
+          return u;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return null;
   }
 
   public async isUsernameAvailable(handle: string, currentUid?: string): Promise<boolean> {
@@ -620,12 +762,11 @@ class CloudStorageEngine {
         }
         return true;
       } catch {
-        // Fallback to local registry
+        // Fallback to session cache
       }
     }
 
-    const registry = this.get<Record<string, string>>(KEYS.USERNAMES, {});
-    const owner = registry[lower];
+    const owner = this.usernames[lower];
     return !owner || owner === currentUid;
   }
 
@@ -633,7 +774,9 @@ class CloudStorageEngine {
     const clean = rawHandle.trim().replace(/^@/, '');
     const lower = clean.toLowerCase();
     if (!USERNAME_REGEX.test(lower)) {
-      throw new Error('Username must be 3–24 characters using letters, numbers, underscores, or periods.');
+      throw new Error(
+        'Username must be 3–24 characters using letters, numbers, underscores, or periods.'
+      );
     }
 
     const oldLower = user.usernameLower;
@@ -657,44 +800,45 @@ class CloudStorageEngine {
         );
       });
     } else {
-      const registry = this.get<Record<string, string>>(KEYS.USERNAMES, {});
-      if (registry[lower] && registry[lower] !== user.uid) {
+      if (this.usernames[lower] && this.usernames[lower] !== user.uid) {
         throw new Error(`@${lower} is already taken.`);
       }
       if (oldLower && oldLower !== lower) {
-        delete registry[oldLower];
+        delete this.usernames[oldLower];
       }
-      registry[lower] = user.uid;
-      this.set(KEYS.USERNAMES, registry);
+      this.usernames[lower] = user.uid;
     }
 
-    const updated: User = {
+    const updated = enforceRootFounderInvariants({
       ...user,
       username: clean,
       usernameLower: lower,
       updatedAt: new Date().toISOString(),
-    };
-    this.persistUserLocal(updated);
+    });
+    this.persistUserMemory(updated);
     return updated;
   }
 
   public updateUserProfile(user: User): User {
-    const updated: User = {
+    const updated = enforceRootFounderInvariants({
       ...user,
       displayName: user.displayName.trim().slice(0, 40),
-      displayNameLower: user.displayName.trim().toLowerCase(),
+      displayNameLower: user.displayName.trim().slice(0, 40).toLowerCase(),
       bio: (user.bio || '').slice(0, 200),
       pronouns: user.pronouns ? user.pronouns.trim().slice(0, 25) : null,
       location: user.location ? user.location.trim().slice(0, 50) : null,
       styleVibes: (user.styleVibes || []).slice(0, 6),
       updatedAt: new Date().toISOString(),
-    };
-    this.persistUserLocal(updated);
+    });
+    this.persistUserMemory(updated);
 
     if (this.isCloudActive(updated.uid) && db) {
       const {
         email,
         role: _r,
+        staffRole: _sr,
+        ownerTag: _ot,
+        customRoleBadge: _cb,
         isPremium: _p,
         status: _s,
         ...safePublicFields
@@ -709,9 +853,96 @@ class CloudStorageEngine {
     return updated;
   }
 
-  // Admin-only user mutation (local cache mirror; cloud enforces via adminSetUserClaims)
   public updateUserAsAdmin(target: User): void {
-    this.persistUserLocal({ ...target, updatedAt: new Date().toISOString() });
+    this.persistUserMemory({ ...target, updatedAt: new Date().toISOString() });
+  }
+
+  public async searchAllAccountsForAdmin(searchTerm: string): Promise<User[]> {
+    const q = searchTerm.trim().toLowerCase().replace(/^@/, '');
+    if (this.isCloudActive() && db) {
+      try {
+        const snap = await getDocs(collection(db, 'users'));
+        snap.docs.forEach((d) => {
+          const u = d.data() as User;
+          const existing = this.getUserByUid(u.uid);
+          this.persistUserMemory({ ...(existing || {}), ...u } as User);
+        });
+      } catch {
+        // Use memory mirror
+      }
+    }
+    return this.users.filter((u) => {
+      if (!q) return true;
+      return (
+        (u.usernameLower || '').includes(q) ||
+        (u.displayNameLower || u.displayName.toLowerCase()).includes(q) ||
+        (u.email || '').toLowerCase().includes(q) ||
+        u.uid.toLowerCase().includes(q)
+      );
+    });
+  }
+
+  public async updateExecutiveRole(
+    actor: User,
+    targetUid: string,
+    patch: {
+      staffRole: StaffRole;
+      ownerTag: boolean;
+      customRoleBadge: string | null;
+    }
+  ): Promise<User> {
+    const target = this.getUserByUid(targetUid);
+    if (!target) {
+      throw new Error('Target member profile not found.');
+    }
+
+    const isTargetRoot = target.email.trim().toLowerCase() === ROOT_FOUNDER_EMAIL;
+    if (isTargetRoot && (patch.staffRole !== 'head_admin' || !patch.ownerTag)) {
+      throw new Error(`Primary Founder (${ROOT_FOUNDER_EMAIL}) cannot be demoted.`);
+    }
+
+    const effectiveStaffRole: StaffRole = isTargetRoot ? 'head_admin' : patch.staffRole;
+    const effectiveRole = isStaffRoleAdmin(effectiveStaffRole) ? 'admin' : 'user';
+    const effectiveOwnerTag = isTargetRoot ? true : patch.ownerTag;
+    const effectiveBadge = patch.customRoleBadge?.trim().slice(0, 24) || null;
+
+    if (this.isCloudActive(actor.uid)) {
+      await callCloudFunction('adminSetUserClaims', {
+        targetUid,
+        role: effectiveRole,
+        staffRole: effectiveStaffRole,
+        ownerTag: effectiveOwnerTag,
+        customRoleBadge: effectiveBadge,
+        reason: `Executive role set to ${effectiveStaffRole} (ownerTag=${effectiveOwnerTag}) by ${actor.email}`,
+      });
+    }
+
+    const updated = enforceRootFounderInvariants({
+      ...target,
+      role: effectiveRole,
+      staffRole: effectiveStaffRole,
+      ownerTag: effectiveOwnerTag,
+      customRoleBadge: effectiveBadge,
+      updatedAt: new Date().toISOString(),
+    });
+
+    this.persistUserMemory(updated);
+
+    this.addLog({
+      logId: `log_${Date.now()}`,
+      adminId: actor.uid,
+      targetUserId: targetUid,
+      actionType: 'SET_STAFF_ROLE',
+      details: {
+        reason: `Role=${effectiveStaffRole}, OwnerTag=${effectiveOwnerTag}, Badge=${effectiveBadge || 'default'}`,
+        staffRole: effectiveStaffRole,
+        ownerTag: effectiveOwnerTag,
+        customRoleBadge: effectiveBadge,
+      },
+      timestamp: new Date().toISOString(),
+    });
+
+    return updated;
   }
 
   // Deterministic Streak Calculator
@@ -746,36 +977,44 @@ class CloudStorageEngine {
     return { streakCount: streak, lastCheckInDate };
   }
 
-  // Closet Items
+  // Closet Items & Batch Import
   public getClosetItems(userId: string): ClosetItem[] {
-    return this.get<ClosetItem[]>(KEYS.CLOSET, []).filter((i) => i.userId === userId);
+    return this.closet.filter((i) => i.userId === userId);
   }
 
   public addClosetItem(item: ClosetItem): void {
-    const all = this.get<ClosetItem[]>(KEYS.CLOSET, []);
-    this.set(KEYS.CLOSET, [item, ...all]);
+    this.closet = [item, ...this.closet.filter((i) => i.itemId !== item.itemId)];
     if (this.isCloudActive(item.userId) && db) {
       setDoc(doc(db, 'closet_items', item.itemId), item).catch(() => {});
     }
   }
 
+  public async addClosetItemsBatch(items: ClosetItem[]): Promise<void> {
+    if (items.length === 0) return;
+    const ids = new Set(items.map((i) => i.itemId));
+    this.closet = [...items, ...this.closet.filter((i) => !ids.has(i.itemId))];
+
+    const ownerUid = items[0].userId;
+    if (this.isCloudActive(ownerUid) && db) {
+      const firestore = db;
+      const batch = writeBatch(firestore);
+      items.forEach((item) => {
+        batch.set(doc(firestore, 'closet_items', item.itemId), item);
+      });
+      await batch.commit();
+    }
+  }
+
   public updateClosetItem(item: ClosetItem): void {
-    const all = this.get<ClosetItem[]>(KEYS.CLOSET, []).map((i) =>
-      i.itemId === item.itemId ? item : i
-    );
-    this.set(KEYS.CLOSET, all);
+    this.closet = this.closet.map((i) => (i.itemId === item.itemId ? item : i));
     if (this.isCloudActive(item.userId) && db) {
       setDoc(doc(db, 'closet_items', item.itemId), item, { merge: true }).catch(() => {});
     }
   }
 
   public deleteClosetItem(itemId: string): void {
-    const all = this.get<ClosetItem[]>(KEYS.CLOSET, []);
-    const target = all.find((i) => i.itemId === itemId);
-    this.set(
-      KEYS.CLOSET,
-      all.filter((i) => i.itemId !== itemId)
-    );
+    const target = this.closet.find((i) => i.itemId === itemId);
+    this.closet = this.closet.filter((i) => i.itemId !== itemId);
     if (target?.storagePath) deleteStorageFileByPath(target.storagePath);
     if (target?.transparentStoragePath) deleteStorageFileByPath(target.transparentStoragePath);
     if (this.isCloudActive(target?.userId) && db) {
@@ -785,7 +1024,7 @@ class CloudStorageEngine {
 
   // Outfits
   public getOutfits(userId: string): Outfit[] {
-    return this.get<Outfit[]>(KEYS.OUTFITS, []).filter((o) => o.userId === userId);
+    return this.outfits.filter((o) => o.userId === userId);
   }
 
   public getPublicLookbookOutfits(userId: string): Outfit[] {
@@ -793,8 +1032,7 @@ class CloudStorageEngine {
   }
 
   public addOutfit(outfit: Outfit): void {
-    const all = this.get<Outfit[]>(KEYS.OUTFITS, []);
-    this.set(KEYS.OUTFITS, [outfit, ...all]);
+    this.outfits = [outfit, ...this.outfits.filter((o) => o.outfitId !== outfit.outfitId)];
     if (this.isCloudActive(outfit.userId) && db) {
       setDoc(doc(db, 'outfits', outfit.outfitId), outfit).catch(() => {});
     }
@@ -802,10 +1040,7 @@ class CloudStorageEngine {
   }
 
   public updateOutfit(outfit: Outfit): void {
-    const all = this.get<Outfit[]>(KEYS.OUTFITS, []).map((o) =>
-      o.outfitId === outfit.outfitId ? outfit : o
-    );
-    this.set(KEYS.OUTFITS, all);
+    this.outfits = this.outfits.map((o) => (o.outfitId === outfit.outfitId ? outfit : o));
     if (this.isCloudActive(outfit.userId) && db) {
       setDoc(doc(db, 'outfits', outfit.outfitId), outfit, { merge: true }).catch(() => {});
     }
@@ -813,41 +1048,37 @@ class CloudStorageEngine {
   }
 
   public deleteOutfit(outfitId: string): void {
-    const all = this.get<Outfit[]>(KEYS.OUTFITS, []);
-    const target = all.find((o) => o.outfitId === outfitId);
-    this.set(
-      KEYS.OUTFITS,
-      all.filter((o) => o.outfitId !== outfitId)
-    );
+    const target = this.outfits.find((o) => o.outfitId === outfitId);
+    this.outfits = this.outfits.filter((o) => o.outfitId !== outfitId);
     if (target?.previewStoragePath) deleteStorageFileByPath(target.previewStoragePath);
     if (this.isCloudActive(target?.userId) && db) {
       deleteDoc(doc(db, 'outfits', outfitId)).catch(() => {});
     }
   }
 
-  // Mood Journal Entries (Zero AI fields)
+  // Mood Journal Entries
   public getJournals(userId: string): JournalEntry[] {
-    return this.get<JournalEntry[]>(KEYS.JOURNALS, [])
+    return this.journals
       .filter((j) => j.userId === userId)
       .sort((a, b) => (a.date > b.date ? -1 : 1));
   }
 
   public saveJournalEntry(entry: JournalEntry): void {
-    const all = this.get<JournalEntry[]>(KEYS.JOURNALS, []);
-    const idx = all.findIndex(
-      (j) => j.journalId === entry.journalId || (j.userId === entry.userId && j.date === entry.date)
+    const idx = this.journals.findIndex(
+      (j) =>
+        j.journalId === entry.journalId || (j.userId === entry.userId && j.date === entry.date)
     );
     const isNew = idx < 0;
     const cleanEntry: JournalEntry = {
       ...entry,
+      entryText: (entry.entryText || '').slice(0, 2000),
       updatedAt: new Date().toISOString(),
     };
 
     if (idx >= 0) {
-      all[idx] = cleanEntry;
-      this.set(KEYS.JOURNALS, all);
+      this.journals[idx] = cleanEntry;
     } else {
-      this.set(KEYS.JOURNALS, [cleanEntry, ...all]);
+      this.journals = [cleanEntry, ...this.journals];
     }
 
     if (this.isCloudActive(entry.userId) && db) {
@@ -856,10 +1087,8 @@ class CloudStorageEngine {
       );
     }
 
-    // Increment real wear counts on newly logged worn items
     if (isNew && entry.wornItemIds.length > 0) {
-      const closet = this.get<ClosetItem[]>(KEYS.CLOSET, []);
-      const updatedCloset = closet.map((item) => {
+      this.closet = this.closet.map((item) => {
         if (item.userId === entry.userId && entry.wornItemIds.includes(item.itemId)) {
           const next = {
             ...item,
@@ -874,28 +1103,23 @@ class CloudStorageEngine {
         }
         return item;
       });
-      this.set(KEYS.CLOSET, updatedCloset);
     }
 
     this.recalculateStreak(entry.userId);
   }
 
   public deleteJournalEntry(journalId: string): void {
-    const all = this.get<JournalEntry[]>(KEYS.JOURNALS, []);
-    const target = all.find((j) => j.journalId === journalId);
-    this.set(
-      KEYS.JOURNALS,
-      all.filter((j) => j.journalId !== journalId)
-    );
+    const target = this.journals.find((j) => j.journalId === journalId);
+    this.journals = this.journals.filter((j) => j.journalId !== journalId);
     if (this.isCloudActive(target?.userId) && db) {
       deleteDoc(doc(db, 'journal_entries', journalId)).catch(() => {});
     }
     if (target) this.recalculateStreak(target.userId);
   }
 
-  // Posts, Likes, Comments, Bookmarks
+  // Posts, Explore & Following Feeds, Permalinks, Likes, Comments, Bookmarks
   public getAllPosts(): Post[] {
-    return this.get<Post[]>(KEYS.POSTS, []).sort(
+    return [...this.posts].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
   }
@@ -921,6 +1145,47 @@ class CloudStorageEngine {
       }));
   }
 
+  public getExploreFeedPosts(viewerUid: string): Post[] {
+    return this.getVisibleFeedPosts(viewerUid)
+      .filter((p) => p.visibility === 'everyone' || p.authorId === viewerUid)
+      .sort((a, b) => {
+        const featA = a.isEditorialFeatured ? 1 : 0;
+        const featB = b.isEditorialFeatured ? 1 : 0;
+        if (featA !== featB) return featB - featA;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      });
+  }
+
+  public getFollowingFeedPosts(viewerUid: string): Post[] {
+    const following = new Set(this.getFollowing(viewerUid).map((f) => f.followingId));
+    return this.getVisibleFeedPosts(viewerUid).filter(
+      (p) => p.authorId === viewerUid || following.has(p.authorId)
+    );
+  }
+
+  public async fetchPostByIdCloud(postId: string, viewerUid?: string): Promise<Post | null> {
+    const local = this.posts.find((p) => p.postId === postId);
+    if (local) return local;
+    if (isFirebaseConfigured() && db) {
+      try {
+        const snap = await getDoc(doc(db, 'posts', postId));
+        if (snap.exists()) {
+          const p = snap.data() as Post;
+          this.posts = [p, ...this.posts.filter((x) => x.postId !== postId)];
+          if (viewerUid) {
+            return (
+              this.getVisibleFeedPosts(viewerUid).find((x) => x.postId === postId) || p
+            );
+          }
+          return p;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return null;
+  }
+
   public getUserProfilePosts(targetUid: string, viewerUid: string): Post[] {
     const following = new Set(this.getFollowing(viewerUid).map((f) => f.followingId));
     const bookmarks = new Set(this.getBookmarks(viewerUid).map((b) => b.postId));
@@ -940,47 +1205,49 @@ class CloudStorageEngine {
   }
 
   public addPost(post: Post): void {
-    const all = this.getAllPosts();
-    this.set(KEYS.POSTS, [post, ...all]);
-
     const author = this.getUserByUid(post.authorId);
-    if (author) {
-      this.updateUserProfile({ ...author, postsCount: author.postsCount + 1 });
+    const enriched: Post = {
+      ...post,
+      caption: (post.caption || '').trim().slice(0, 500),
+      authorOwnerTag: post.authorOwnerTag ?? author?.ownerTag ?? false,
+      authorRoleBadge:
+        post.authorRoleBadge ??
+        author?.customRoleBadge ??
+        (author?.staffRole && author.staffRole !== 'user' ? author.staffRole : null),
+    };
+    this.posts = [enriched, ...this.posts.filter((p) => p.postId !== enriched.postId)];
+
+    if (author && !this.isCloudActive(post.authorId)) {
+      this.persistUserMemory({ ...author, postsCount: author.postsCount + 1 });
     }
 
     if (this.isCloudActive(post.authorId) && db) {
-      setDoc(doc(db, 'posts', post.postId), post).catch(() => {});
+      setDoc(doc(db, 'posts', enriched.postId), enriched).catch(() => {});
     }
   }
 
   public editPostCaption(postId: string, caption: string): void {
     const now = new Date().toISOString();
-    const all = this.getAllPosts().map((p) =>
-      p.postId === postId ? { ...p, caption: caption.trim().slice(0, 500), editedAt: now } : p
+    const clean = caption.trim().slice(0, 500);
+    this.posts = this.posts.map((p) =>
+      p.postId === postId ? { ...p, caption: clean, editedAt: now } : p
     );
-    this.set(KEYS.POSTS, all);
-    const updated = all.find((p) => p.postId === postId);
+    const updated = this.posts.find((p) => p.postId === postId);
     if (updated && this.isCloudActive(updated.authorId) && db) {
-      setDoc(
-        doc(db, 'posts', postId),
-        { caption: updated.caption, editedAt: now },
-        { merge: true }
-      ).catch(() => {});
+      setDoc(doc(db, 'posts', postId), { caption: clean, editedAt: now }, { merge: true }).catch(
+        () => {}
+      );
     }
   }
 
   public deletePost(postId: string): void {
-    const all = this.getAllPosts();
-    const target = all.find((p) => p.postId === postId);
-    this.set(
-      KEYS.POSTS,
-      all.filter((p) => p.postId !== postId)
-    );
+    const target = this.posts.find((p) => p.postId === postId);
+    this.posts = this.posts.filter((p) => p.postId !== postId);
     if (target?.mediaStoragePath) deleteStorageFileByPath(target.mediaStoragePath);
     if (target) {
       const author = this.getUserByUid(target.authorId);
-      if (author) {
-        this.updateUserProfile({ ...author, postsCount: Math.max(0, author.postsCount - 1) });
+      if (author && !this.isCloudActive(target.authorId)) {
+        this.persistUserMemory({ ...author, postsCount: Math.max(0, author.postsCount - 1) });
       }
       if (this.isCloudActive(target.authorId) && db) {
         deleteDoc(doc(db, 'posts', postId)).catch(() => {});
@@ -989,8 +1256,7 @@ class CloudStorageEngine {
   }
 
   public toggleLike(postId: string, actor: User): void {
-    const all = this.getAllPosts();
-    const post = all.find((p) => p.postId === postId);
+    const post = this.posts.find((p) => p.postId === postId);
     if (!post) return;
     if (!post.likes) post.likes = [];
     const idx = post.likes.findIndex((l) => l.userId === actor.uid);
@@ -1002,7 +1268,6 @@ class CloudStorageEngine {
       post.likes.splice(idx, 1);
     }
     post.likeCount = post.likes.length;
-    this.set(KEYS.POSTS, all);
 
     if (this.isCloudActive(actor.uid) && db) {
       const likeRef = doc(db, 'posts', postId, 'likes', actor.uid);
@@ -1026,8 +1291,7 @@ class CloudStorageEngine {
   }
 
   public addComment(postId: string, actor: User, text: string): void {
-    const all = this.getAllPosts();
-    const post = all.find((p) => p.postId === postId);
+    const post = this.posts.find((p) => p.postId === postId);
     if (!post) return;
     if (!post.comments) post.comments = [];
 
@@ -1037,12 +1301,13 @@ class CloudStorageEngine {
       authorDisplayName: actor.displayName,
       authorUsername: actor.username || actor.displayNameLower,
       authorPhotoURL: actor.photoURL,
+      authorOwnerTag: actor.ownerTag,
+      authorRoleBadge: actor.customRoleBadge,
       text: text.trim().slice(0, 280),
       createdAt: new Date().toISOString(),
     };
     post.comments.push(comment);
     post.commentCount = post.comments.length;
-    this.set(KEYS.POSTS, all);
 
     if (this.isCloudActive(actor.uid) && db) {
       setDoc(doc(db, 'posts', postId, 'comments', comment.commentId), comment).catch(() => {});
@@ -1061,31 +1326,27 @@ class CloudStorageEngine {
   }
 
   public deleteComment(postId: string, commentId: string): void {
-    const all = this.getAllPosts();
-    const post = all.find((p) => p.postId === postId);
+    const post = this.posts.find((p) => p.postId === postId);
     if (!post || !post.comments) return;
     post.comments = post.comments.filter((c) => c.commentId !== commentId);
     post.commentCount = post.comments.length;
-    this.set(KEYS.POSTS, all);
 
     if (this.isCloudActive() && db) {
       deleteDoc(doc(db, 'posts', postId, 'comments', commentId)).catch(() => {});
     }
   }
 
-  // Bookmarks (users/{uid}/bookmarks/{postId})
+  // Bookmarks
   public getBookmarks(uid: string): BookmarkItem[] {
-    const map = this.get<Record<string, BookmarkItem[]>>(KEYS.BOOKMARKS, {});
-    return map[uid] || [];
+    return this.bookmarks[uid] || [];
   }
 
   public toggleBookmark(uid: string, post: Post): boolean {
-    const map = this.get<Record<string, BookmarkItem[]>>(KEYS.BOOKMARKS, {});
-    const list = map[uid] || [];
+    const list = this.bookmarks[uid] || [];
     const exists = list.some((b) => b.postId === post.postId);
 
     if (exists) {
-      map[uid] = list.filter((b) => b.postId !== post.postId);
+      this.bookmarks[uid] = list.filter((b) => b.postId !== post.postId);
     } else {
       const entry: BookmarkItem = {
         postId: post.postId,
@@ -1095,44 +1356,41 @@ class CloudStorageEngine {
         captionPreview: post.caption.slice(0, 90),
         savedAt: new Date().toISOString(),
       };
-      map[uid] = [entry, ...list];
+      this.bookmarks[uid] = [entry, ...list];
     }
-    this.set(KEYS.BOOKMARKS, map);
 
-    // Update bookmark count on post
-    const posts = this.getAllPosts().map((p) =>
+    this.posts = this.posts.map((p) =>
       p.postId === post.postId
         ? { ...p, bookmarkCount: Math.max(0, (p.bookmarkCount || 0) + (exists ? -1 : 1)) }
         : p
     );
-    this.set(KEYS.POSTS, posts);
 
     if (this.isCloudActive(uid) && db) {
       const ref = doc(db, 'users', uid, 'bookmarks', post.postId);
       if (exists) {
         deleteDoc(ref).catch(() => {});
       } else {
-        setDoc(ref, map[uid][0]).catch(() => {});
+        setDoc(ref, this.bookmarks[uid][0]).catch(() => {});
       }
     }
     return !exists;
   }
 
-  // Follows & Follow Requests (Composite Doc IDs)
+  // Follows & Follow Requests
   public getAllFollows(): FollowRecord[] {
-    return this.get<FollowRecord[]>(KEYS.FOLLOWS, []);
+    return this.follows;
   }
 
   public getFollowers(uid: string): FollowRecord[] {
-    return this.getAllFollows().filter((f) => f.followingId === uid);
+    return this.follows.filter((f) => f.followingId === uid);
   }
 
   public getFollowing(uid: string): FollowRecord[] {
-    return this.getAllFollows().filter((f) => f.followerId === uid);
+    return this.follows.filter((f) => f.followerId === uid);
   }
 
   public getPendingFollowRequestsForTarget(targetUid: string): FollowRequestRecord[] {
-    return this.get<FollowRequestRecord[]>(KEYS.FOLLOW_REQUESTS, []).filter(
+    return this.followRequests.filter(
       (r) => r.targetId === targetUid && r.status === 'pending'
     );
   }
@@ -1143,12 +1401,8 @@ class CloudStorageEngine {
   ): 'self' | 'following' | 'requested' | 'none' {
     if (meUid === targetUid) return 'self';
     const followId = `${meUid}_${targetUid}`;
-    if (this.getAllFollows().some((f) => f.id === followId)) return 'following';
-    if (
-      this.get<FollowRequestRecord[]>(KEYS.FOLLOW_REQUESTS, []).some(
-        (r) => r.id === followId && r.status === 'pending'
-      )
-    ) {
+    if (this.follows.some((f) => f.id === followId)) return 'following';
+    if (this.followRequests.some((r) => r.id === followId && r.status === 'pending')) {
       return 'requested';
     }
     return 'none';
@@ -1170,10 +1424,7 @@ class CloudStorageEngine {
         status: 'pending',
         createdAt: now,
       };
-      const existing = this.get<FollowRequestRecord[]>(KEYS.FOLLOW_REQUESTS, []).filter(
-        (r) => r.id !== compositeId
-      );
-      this.set(KEYS.FOLLOW_REQUESTS, [req, ...existing]);
+      this.followRequests = [req, ...this.followRequests.filter((r) => r.id !== compositeId)];
 
       if (this.isCloudActive(actor.uid) && db) {
         setDoc(doc(db, 'follow_requests', compositeId), req).catch(() => {});
@@ -1203,9 +1454,10 @@ class CloudStorageEngine {
       createdAt: now,
     };
 
-    const existing = this.getAllFollows().filter((f) => f.id !== compositeId);
-    this.set(KEYS.FOLLOWS, [follow, ...existing]);
-    this.syncFollowCounts(actor.uid, target.uid);
+    this.follows = [follow, ...this.follows.filter((f) => f.id !== compositeId)];
+    if (!this.isCloudActive(actor.uid)) {
+      this.syncFollowCountsMemory(actor.uid, target.uid);
+    }
 
     if (this.isCloudActive(actor.uid) && db) {
       setDoc(doc(db, 'follows', compositeId), follow).catch(() => {});
@@ -1224,15 +1476,11 @@ class CloudStorageEngine {
 
   public unfollowOrCancelRequest(meUid: string, targetUid: string): void {
     const compositeId = `${meUid}_${targetUid}`;
-    this.set(
-      KEYS.FOLLOWS,
-      this.getAllFollows().filter((f) => f.id !== compositeId)
-    );
-    this.set(
-      KEYS.FOLLOW_REQUESTS,
-      this.get<FollowRequestRecord[]>(KEYS.FOLLOW_REQUESTS, []).filter((r) => r.id !== compositeId)
-    );
-    this.syncFollowCounts(meUid, targetUid);
+    this.follows = this.follows.filter((f) => f.id !== compositeId);
+    this.followRequests = this.followRequests.filter((r) => r.id !== compositeId);
+    if (!this.isCloudActive(meUid)) {
+      this.syncFollowCountsMemory(meUid, targetUid);
+    }
 
     if (this.isCloudActive(meUid) && db) {
       deleteDoc(doc(db, 'follows', compositeId)).catch(() => {});
@@ -1242,11 +1490,10 @@ class CloudStorageEngine {
 
   public removeFollower(meUid: string, followerUid: string): void {
     const compositeId = `${followerUid}_${meUid}`;
-    this.set(
-      KEYS.FOLLOWS,
-      this.getAllFollows().filter((f) => f.id !== compositeId)
-    );
-    this.syncFollowCounts(followerUid, meUid);
+    this.follows = this.follows.filter((f) => f.id !== compositeId);
+    if (!this.isCloudActive(meUid)) {
+      this.syncFollowCountsMemory(followerUid, meUid);
+    }
     if (this.isCloudActive(meUid) && db) {
       deleteDoc(doc(db, 'follows', compositeId)).catch(() => {});
     }
@@ -1267,12 +1514,11 @@ class CloudStorageEngine {
       createdAt: new Date().toISOString(),
     };
 
-    this.set(
-      KEYS.FOLLOW_REQUESTS,
-      this.get<FollowRequestRecord[]>(KEYS.FOLLOW_REQUESTS, []).filter((r) => r.id !== req.id)
-    );
-    this.set(KEYS.FOLLOWS, [follow, ...this.getAllFollows().filter((f) => f.id !== compositeId)]);
-    this.syncFollowCounts(req.requesterId, me.uid);
+    this.followRequests = this.followRequests.filter((r) => r.id !== req.id);
+    this.follows = [follow, ...this.follows.filter((f) => f.id !== compositeId)];
+    if (!this.isCloudActive(me.uid)) {
+      this.syncFollowCountsMemory(req.requesterId, me.uid);
+    }
 
     if (this.isCloudActive(me.uid) && db) {
       const batch = writeBatch(db);
@@ -1292,29 +1538,26 @@ class CloudStorageEngine {
   }
 
   public declineFollowRequest(reqId: string): void {
-    this.set(
-      KEYS.FOLLOW_REQUESTS,
-      this.get<FollowRequestRecord[]>(KEYS.FOLLOW_REQUESTS, []).filter((r) => r.id !== reqId)
-    );
+    this.followRequests = this.followRequests.filter((r) => r.id !== reqId);
     if (this.isCloudActive() && db) {
       deleteDoc(doc(db, 'follow_requests', reqId)).catch(() => {});
     }
   }
 
-  private syncFollowCounts(uidA: string, uidB: string): void {
+  private syncFollowCountsMemory(uidA: string, uidB: string): void {
     for (const uid of [uidA, uidB]) {
       const u = this.getUserByUid(uid);
       if (u) {
         const followersCount = this.getFollowers(uid).length;
         const followingCount = this.getFollowing(uid).length;
-        this.persistUserLocal({ ...u, followersCount, followingCount });
+        this.persistUserMemory({ ...u, followersCount, followingCount });
       }
     }
   }
 
-  // Notifications (users/{uid}/notifications/{id})
+  // Notifications
   public getNotifications(uid: string): NotificationItem[] {
-    return this.get<NotificationItem[]>(KEYS.NOTIFICATIONS, [])
+    return this.notifications
       .filter((n) => n.recipientId === uid)
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
@@ -1341,8 +1584,7 @@ class CloudStorageEngine {
       isRead: false,
       createdAt: new Date().toISOString(),
     };
-    const all = this.get<NotificationItem[]>(KEYS.NOTIFICATIONS, []);
-    this.set(KEYS.NOTIFICATIONS, [notif, ...all]);
+    this.notifications = [notif, ...this.notifications];
 
     if (this.isCloudActive(params.actor.uid) && db) {
       setDoc(
@@ -1353,10 +1595,9 @@ class CloudStorageEngine {
   }
 
   public markNotificationRead(uid: string, notificationId: string): void {
-    const all = this.get<NotificationItem[]>(KEYS.NOTIFICATIONS, []).map((n) =>
+    this.notifications = this.notifications.map((n) =>
       n.notificationId === notificationId ? { ...n, isRead: true } : n
     );
-    this.set(KEYS.NOTIFICATIONS, all);
     if (this.isCloudActive(uid) && db) {
       setDoc(
         doc(db, 'users', uid, 'notifications', notificationId),
@@ -1367,11 +1608,9 @@ class CloudStorageEngine {
   }
 
   public markAllNotificationsRead(uid: string): void {
-    const all = this.get<NotificationItem[]>(KEYS.NOTIFICATIONS, []);
-    const unread = all.filter((n) => n.recipientId === uid && !n.isRead);
-    this.set(
-      KEYS.NOTIFICATIONS,
-      all.map((n) => (n.recipientId === uid ? { ...n, isRead: true } : n))
+    const unread = this.notifications.filter((n) => n.recipientId === uid && !n.isRead);
+    this.notifications = this.notifications.map((n) =>
+      n.recipientId === uid ? { ...n, isRead: true } : n
     );
     if (this.isCloudActive(uid) && db && unread.length > 0) {
       const firestore = db;
@@ -1387,18 +1626,19 @@ class CloudStorageEngine {
     }
   }
 
-  // Blocks & Mutes (users/{uid}/blocks/{targetUid}, users/{uid}/mutes/{targetUid})
+  // Blocks & Mutes
   public getBlockedUsers(uid: string): SafetyUserEntry[] {
-    const map = this.get<Record<string, SafetyUserEntry[]>>(KEYS.BLOCKS, {});
-    return map[uid] || [];
+    return this.blocks[uid] || [];
   }
 
   public getMutedUsers(uid: string): SafetyUserEntry[] {
-    const map = this.get<Record<string, SafetyUserEntry[]>>(KEYS.MUTES, {});
-    return map[uid] || [];
+    return this.mutes[uid] || [];
   }
 
-  public blockUser(meUid: string, target: { uid: string; displayName: string; username: string; photoURL: string | null }): void {
+  public blockUser(
+    meUid: string,
+    target: { uid: string; displayName: string; username: string; photoURL: string | null }
+  ): void {
     if (meUid === target.uid) return;
     const entry: SafetyUserEntry = {
       targetUid: target.uid,
@@ -1407,24 +1647,18 @@ class CloudStorageEngine {
       targetPhotoURL: target.photoURL,
       createdAt: new Date().toISOString(),
     };
-    const map = this.get<Record<string, SafetyUserEntry[]>>(KEYS.BLOCKS, {});
-    map[meUid] = [entry, ...(map[meUid] || []).filter((b) => b.targetUid !== target.uid)];
-    this.set(KEYS.BLOCKS, map);
+    this.blocks[meUid] = [
+      entry,
+      ...(this.blocks[meUid] || []).filter((b) => b.targetUid !== target.uid),
+    ];
 
-    // Atomically remove follows & follow_requests in both directions
     const pairA = `${meUid}_${target.uid}`;
     const pairB = `${target.uid}_${meUid}`;
-    this.set(
-      KEYS.FOLLOWS,
-      this.getAllFollows().filter((f) => f.id !== pairA && f.id !== pairB)
-    );
-    this.set(
-      KEYS.FOLLOW_REQUESTS,
-      this.get<FollowRequestRecord[]>(KEYS.FOLLOW_REQUESTS, []).filter(
-        (r) => r.id !== pairA && r.id !== pairB
-      )
-    );
-    this.syncFollowCounts(meUid, target.uid);
+    this.follows = this.follows.filter((f) => f.id !== pairA && f.id !== pairB);
+    this.followRequests = this.followRequests.filter((r) => r.id !== pairA && r.id !== pairB);
+    if (!this.isCloudActive(meUid)) {
+      this.syncFollowCountsMemory(meUid, target.uid);
+    }
 
     if (this.isCloudActive(meUid) && db) {
       const batch = writeBatch(db);
@@ -1438,15 +1672,16 @@ class CloudStorageEngine {
   }
 
   public unblockUser(meUid: string, targetUid: string): void {
-    const map = this.get<Record<string, SafetyUserEntry[]>>(KEYS.BLOCKS, {});
-    map[meUid] = (map[meUid] || []).filter((b) => b.targetUid !== targetUid);
-    this.set(KEYS.BLOCKS, map);
+    this.blocks[meUid] = (this.blocks[meUid] || []).filter((b) => b.targetUid !== targetUid);
     if (this.isCloudActive(meUid) && db) {
       deleteDoc(doc(db, 'users', meUid, 'blocks', targetUid)).catch(() => {});
     }
   }
 
-  public muteUser(meUid: string, target: { uid: string; displayName: string; username: string; photoURL: string | null }): void {
+  public muteUser(
+    meUid: string,
+    target: { uid: string; displayName: string; username: string; photoURL: string | null }
+  ): void {
     if (meUid === target.uid) return;
     const entry: SafetyUserEntry = {
       targetUid: target.uid,
@@ -1455,18 +1690,17 @@ class CloudStorageEngine {
       targetPhotoURL: target.photoURL,
       createdAt: new Date().toISOString(),
     };
-    const map = this.get<Record<string, SafetyUserEntry[]>>(KEYS.MUTES, {});
-    map[meUid] = [entry, ...(map[meUid] || []).filter((m) => m.targetUid !== target.uid)];
-    this.set(KEYS.MUTES, map);
+    this.mutes[meUid] = [
+      entry,
+      ...(this.mutes[meUid] || []).filter((m) => m.targetUid !== target.uid),
+    ];
     if (this.isCloudActive(meUid) && db) {
       setDoc(doc(db, 'users', meUid, 'mutes', target.uid), entry).catch(() => {});
     }
   }
 
   public unmuteUser(meUid: string, targetUid: string): void {
-    const map = this.get<Record<string, SafetyUserEntry[]>>(KEYS.MUTES, {});
-    map[meUid] = (map[meUid] || []).filter((m) => m.targetUid !== targetUid);
-    this.set(KEYS.MUTES, map);
+    this.mutes[meUid] = (this.mutes[meUid] || []).filter((m) => m.targetUid !== targetUid);
     if (this.isCloudActive(meUid) && db) {
       deleteDoc(doc(db, 'users', meUid, 'mutes', targetUid)).catch(() => {});
     }
@@ -1474,7 +1708,19 @@ class CloudStorageEngine {
 
   // Reports (Moderation Queue)
   public getReports(): ContentReport[] {
-    return this.get<ContentReport[]>(KEYS.REPORTS, []);
+    return this.reports;
+  }
+
+  public async fetchReportsCloud(): Promise<ContentReport[]> {
+    if (this.isCloudActive() && db) {
+      try {
+        const snap = await getDocs(query(collection(db, 'reports'), orderBy('createdAt', 'desc')));
+        this.reports = snap.docs.map((d) => d.data() as ContentReport);
+      } catch {
+        // use cached
+      }
+    }
+    return this.reports;
   }
 
   public submitReport(
@@ -1482,13 +1728,14 @@ class CloudStorageEngine {
   ): ContentReport {
     const full: ContentReport = {
       ...input,
+      details: (input.details || '').slice(0, 500),
       reportId: `rep_${Date.now()}`,
       status: 'open',
       reviewedBy: null,
       createdAt: new Date().toISOString(),
       resolvedAt: null,
     };
-    this.set(KEYS.REPORTS, [full, ...this.getReports()]);
+    this.reports = [full, ...this.reports];
     if (this.isCloudActive(input.reporterId) && db) {
       setDoc(doc(db, 'reports', full.reportId), full).catch(() => {});
     }
@@ -1500,48 +1747,129 @@ class CloudStorageEngine {
     status: 'reviewed' | 'action_taken' | 'dismissed',
     adminUid: string
   ): void {
-    const updated = this.getReports().map((r) =>
+    this.reports = this.reports.map((r) =>
       r.reportId === reportId
         ? { ...r, status, reviewedBy: adminUid, resolvedAt: new Date().toISOString() }
         : r
     );
-    this.set(KEYS.REPORTS, updated);
+  }
+
+  // Feedback & Bugs Inbox (feedback/{ticketId})
+  public getFeedbackTickets(): FeedbackTicket[] {
+    return this.feedbackTickets;
+  }
+
+  public async fetchFeedbackTicketsCloud(): Promise<FeedbackTicket[]> {
+    if (this.isCloudActive() && db) {
+      try {
+        const snap = await getDocs(
+          query(collection(db, 'feedback'), orderBy('createdAt', 'desc'))
+        );
+        this.feedbackTickets = snap.docs.map((d) => d.data() as FeedbackTicket);
+      } catch {
+        // use memory mirror
+      }
+    }
+    return this.feedbackTickets;
+  }
+
+  public async submitFeedbackTicket(
+    input: Omit<FeedbackTicket, 'ticketId' | 'status' | 'createdAt' | 'updatedAt'>
+  ): Promise<FeedbackTicket> {
+    const now = new Date().toISOString();
+    const ticket: FeedbackTicket = {
+      ...input,
+      message: input.message.trim().slice(0, 1000),
+      ticketId: `fb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      status: 'open',
+      adminNotes: '',
+      reviewedBy: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.feedbackTickets = [ticket, ...this.feedbackTickets];
+
+    if (this.isCloudActive(input.userId) && db) {
+      await setDoc(doc(db, 'feedback', ticket.ticketId), ticket);
+    }
+    return ticket;
+  }
+
+  public async updateFeedbackTicketStatus(
+    ticketId: string,
+    status: FeedbackStatus,
+    adminNotes: string,
+    adminUid: string
+  ): Promise<void> {
+    const now = new Date().toISOString();
+    this.feedbackTickets = this.feedbackTickets.map((t) =>
+      t.ticketId === ticketId
+        ? { ...t, status, adminNotes: adminNotes.slice(0, 1000), reviewedBy: adminUid, updatedAt: now }
+        : t
+    );
+    if (this.isCloudActive(adminUid) && db) {
+      await setDoc(
+        doc(db, 'feedback', ticketId),
+        {
+          status,
+          adminNotes: adminNotes.slice(0, 1000),
+          reviewedBy: adminUid,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    }
+    this.addLog({
+      logId: `log_${Date.now()}`,
+      adminId: adminUid,
+      targetUserId: ticketId,
+      actionType: 'FEEDBACK_TRIAGE',
+      details: { reason: `Feedback ticket set to ${status}` },
+      timestamp: now,
+    });
   }
 
   // Retailers & Audit Logs
   public getRetailers(): Retailer[] {
-    return this.get<Retailer[]>(KEYS.RETAILERS, DEFAULT_RETAILERS).sort(
-      (a, b) => a.priorityOrder - b.priorityOrder
-    );
+    return [...this.retailers].sort((a, b) => a.priorityOrder - b.priorityOrder);
   }
 
   public saveRetailer(retailer: Retailer): void {
-    const list = this.getRetailers();
-    const idx = list.findIndex((r) => r.retailerId === retailer.retailerId);
-    if (idx >= 0) list[idx] = retailer;
-    else list.push(retailer);
-    this.set(KEYS.RETAILERS, list);
+    const idx = this.retailers.findIndex((r) => r.retailerId === retailer.retailerId);
+    if (idx >= 0) this.retailers[idx] = retailer;
+    else this.retailers.push(retailer);
     if (this.isCloudActive() && db) {
       setDoc(doc(db, 'retailers', retailer.retailerId), retailer, { merge: true }).catch(() => {});
     }
   }
 
   public deleteRetailer(retailerId: string): void {
-    this.set(
-      KEYS.RETAILERS,
-      this.getRetailers().filter((r) => r.retailerId !== retailerId)
-    );
+    this.retailers = this.retailers.filter((r) => r.retailerId !== retailerId);
     if (this.isCloudActive() && db) {
       deleteDoc(doc(db, 'retailers', retailerId)).catch(() => {});
     }
   }
 
   public getLogs(): AdminAuditLog[] {
-    return this.get<AdminAuditLog[]>(KEYS.LOGS, []);
+    return this.logs;
+  }
+
+  public async fetchLogsCloud(): Promise<AdminAuditLog[]> {
+    if (this.isCloudActive() && db) {
+      try {
+        const snap = await getDocs(
+          query(collection(db, 'admin_audit_logs'), orderBy('timestamp', 'desc'))
+        );
+        this.logs = snap.docs.map((d) => d.data() as AdminAuditLog);
+      } catch {
+        // use memory mirror
+      }
+    }
+    return this.logs;
   }
 
   public addLog(log: AdminAuditLog): void {
-    this.set(KEYS.LOGS, [log, ...this.getLogs()]);
+    this.logs = [log, ...this.logs];
   }
 
   // People Search
@@ -1549,17 +1877,20 @@ class CloudStorageEngine {
     const q = searchTerm.trim().toLowerCase().replace(/^@/, '');
     const blocked = new Set(this.getBlockedUsers(viewerUid).map((b) => b.targetUid));
 
-    let pool = this.getAllUsers();
-    if (this.isCloudActive() && db && q.length >= 2) {
+    let pool = [...this.users];
+    if (this.isCloudActive() && db) {
       try {
         const snap = await getDocs(collection(db, 'users'));
-        const cloudUsers = snap.docs.map((d) => d.data() as User);
         const byUid = new Map<string, User>();
         pool.forEach((u) => byUid.set(u.uid, u));
-        cloudUsers.forEach((u) => byUid.set(u.uid, { ...(byUid.get(u.uid) || {}), ...u } as User));
+        snap.docs.forEach((d) => {
+          const u = d.data() as User;
+          byUid.set(u.uid, enforceRootFounderInvariants({ ...(byUid.get(u.uid) || {}), ...u } as User));
+        });
         pool = Array.from(byUid.values());
+        pool.forEach((u) => this.persistUserMemory(u));
       } catch {
-        // Use local pool
+        // Use memory pool
       }
     }
 
@@ -1582,7 +1913,7 @@ class CloudStorageEngine {
     const payload = {
       exportedAt: new Date().toISOString(),
       platform: 'MEFE',
-      schemaVersion: '2.1',
+      schemaVersion: '2.3',
       profile: this.getUserByUid(userId),
       closetItems: this.getClosetItems(userId),
       outfits: this.getOutfits(userId),
@@ -1607,40 +1938,18 @@ class CloudStorageEngine {
 
       const user = this.getUserByUid(userId);
       if (user?.usernameLower) {
-        const reg = this.get<Record<string, string>>(KEYS.USERNAMES, {});
-        delete reg[user.usernameLower];
-        this.set(KEYS.USERNAMES, reg);
+        delete this.usernames[user.usernameLower];
       }
       if (user?.email) {
-        const creds = this.get<Record<string, { uid: string; hash: string }>>(KEYS.CREDENTIALS, {});
-        delete creds[user.email.toLowerCase()];
-        this.set(KEYS.CREDENTIALS, creds);
+        delete this.credentials[user.email.toLowerCase()];
       }
 
-      this.set(
-        KEYS.CLOSET,
-        this.get<ClosetItem[]>(KEYS.CLOSET, []).filter((i) => i.userId !== userId)
-      );
-      this.set(
-        KEYS.OUTFITS,
-        this.get<Outfit[]>(KEYS.OUTFITS, []).filter((o) => o.userId !== userId)
-      );
-      this.set(
-        KEYS.JOURNALS,
-        this.get<JournalEntry[]>(KEYS.JOURNALS, []).filter((j) => j.userId !== userId)
-      );
-      this.set(
-        KEYS.POSTS,
-        this.getAllPosts().filter((p) => p.authorId !== userId)
-      );
-      this.set(
-        KEYS.FOLLOWS,
-        this.getAllFollows().filter((f) => f.followerId !== userId && f.followingId !== userId)
-      );
-      this.set(
-        KEYS.USERS,
-        this.getAllUsers().filter((u) => u.uid !== userId)
-      );
+      this.closet = this.closet.filter((i) => i.userId !== userId);
+      this.outfits = this.outfits.filter((o) => o.userId !== userId);
+      this.journals = this.journals.filter((j) => j.userId !== userId);
+      this.posts = this.posts.filter((p) => p.authorId !== userId);
+      this.follows = this.follows.filter((f) => f.followerId !== userId && f.followingId !== userId);
+      this.users = this.users.filter((u) => u.uid !== userId);
       this.setSessionUid(null);
 
       return {

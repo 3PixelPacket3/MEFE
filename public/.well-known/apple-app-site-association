@@ -1,0 +1,31 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appIDs": [
+          "TEAM_ID_PLACEHOLDER.app.mefe.wardrobe"
+        ],
+        "components": [
+          {
+            "/": "/p/*",
+            "comment": "Public shared look permalinks"
+          },
+          {
+            "/": "/u/*",
+            "comment": "Public user profile handles"
+          },
+          {
+            "/": "/auth/action*",
+            "comment": "Branded password reset and email verification flows"
+          }
+        ]
+      }
+    ]
+  },
+  "webcredentials": {
+    "apps": [
+      "TEAM_ID_PLACEHOLDER.app.mefe.wardrobe"
+    ]
+  }
+}

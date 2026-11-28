@@ -2,6 +2,21 @@ import { PatchNoteEntry } from '../types';
 
 export const PATCH_NOTES: PatchNoteEntry[] = [
   {
+    version: 'v2.3.0',
+    date: '2026-11-28',
+    title:
+      'Production Launch Readiness: Pure-Firestore Cloud Architecture, Executive Role Hierarchy, Anatomically Mapped 2D Studio, Batch Import & 2026 Store Packaging',
+    tag: 'Major Release',
+    highlights: [
+      '100% Cloud Firestore & Firebase Storage Architecture: Replaced all legacy localStorage app-data persistence with multi-tab IndexedDB persistentLocalCache, Firebase Hosting security/CSP headers, multi-environment (.firebaserc dev/prod) ops, App Check (ReCaptchaEnterpriseProvider), and Sentry + Crashlytics error observability.',
+      'Executive Role Hierarchy & Verified Owner Badges: Root Founder protection for oharajoshua333@gmail.com alongside Head Admin, Co-Owner, Head of Content, and Moderator roles, Champagne-Gold & Cocoa "👑 Owner" badges across Profile, Feed, Comments, and Search, plus an in-app Team Roles & Owner Tags manager in Settings.',
+      '5 Gen-2 Cloud Functions & Dynamic Link Previews: Server-side deleteUserAccount wipe, adminSetUserClaims, APNs/FCM push notifications (onNotificationCreated), atomic clamped social counters (maintainCounters), and dynamic Open Graph previews (ogPreview) for /p/:postId and /u/:username.',
+      'Anatomically Mapped 2D Editorial Studio Upgrade: Scanline-aware cyclorama background cutout with 3.1× warm-chroma protection (preserving cream wool & beige garments 100% intact), zero-clipping 1:2 portrait framing across all 5 editorial models, drag-and-drop from rail, direct stage drag + corner resize + nudge D-pad + W-/W+ fit controls.',
+      'Multi-Photo Closet Batch Import, Explore Feed, Bug Inbox & Branded /auth/action: Import up to 10 closet photos at once with one-tap Auto Clean Backdrop, browse cold-start Explore (with Editorial Picks) & Following tabs, submit diagnostic tickets to the Admin Feedback & Bugs inbox, and complete password resets/verifications inside MEFE’s Warm Cream UI.',
+      '2026 Apple App Store (iOS 26 SDK) & Google Play (Android 16 API 36 / 16 KB Page Size) Packaging: Complete PrivacyInfo.xcprivacy, Universal Links & Android App Links (.well-known), Guideline 3.1.1 native IAP guard, and verified multi-viewport layouts from Samsung Z Fold cover (344px) to desktop.',
+    ],
+  },
+  {
     version: 'v2.2.0',
     date: '2026-11-28',
     title: '2D Photorealistic Editorial Lookbook Studio, Zero-AI Cutout Editor & Full EN/FR/ES Localization',

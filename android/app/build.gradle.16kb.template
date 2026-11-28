@@ -1,0 +1,44 @@
+// MEFE Android 16 (API 36) + 16 KB Memory Page Size Alignment Configuration
+// Merge into android/app/build.gradle after running `npx cap add android` (AGP 8.5.1+ & NDK r28+).
+
+android {
+    namespace "app.mefe.wardrobe"
+    compileSdk rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        applicationId "app.mefe.wardrobe"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 20300
+        versionName "2.3.0"
+
+        // Mandatory 2026 Google Play 16 KB memory page-size ELF alignment for native libs
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+                cFlags "-Wl,-z,max-page-size=16384"
+                cppFlags "-Wl,-z,max-page-size=16384"
+            }
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Uncompressed shared libraries aligned on 16 KB zip boundaries (AGP 8.5.1+)
+            useLegacyPackaging = false
+        }
+    }
+}
+
+/*
+  AndroidManifest.xml App Links Intent Filter (place inside <activity android:name=".MainActivity">):
+
+  <intent-filter android:autoVerify="true">
+      <action android:name="android.intent.action.VIEW" />
+      <category android:name="android.intent.category.DEFAULT" />
+      <category android:name="android.intent.category.BROWSABLE" />
+      <data android:scheme="https" android:host="mefe.app" android:pathPrefix="/p/" />
+      <data android:scheme="https" android:host="mefe.app" android:pathPrefix="/u/" />
+      <data android:scheme="https" android:host="mefe.app" android:pathPrefix="/auth/action" />
+  </intent-filter>
+*/

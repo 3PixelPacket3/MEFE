@@ -31,7 +31,9 @@ import { storage, USERNAME_REGEX } from '../../services/storageService';
 import { Language } from '../../i18n/translations';
 import { getDailyMefeQuote, getQuoteByIndex, MEFE_QUOTES } from '../../data/mefeQuotes';
 import { ImageCropModal } from '../common/ImageCropModal';
+import { UserRoleBadges } from '../common/UserRoleBadges';
 import { uploadImageToStorage } from '../../utils/imageUtils';
+import { shareNativeUrl } from '../../utils/platform';
 
 interface Props {
   profileUser: User;
@@ -410,12 +412,18 @@ export const ProfileScreen: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Name, Handle, Pronouns, Bio, Metadata */}
+          {/* Name, Handle, Executive Badges, Pronouns, Bio, Metadata */}
           <div className="space-y-2.5">
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="font-serif font-extrabold text-xl sm:text-2xl text-[#3C2F2F]">
                 {profileUser.displayName}
               </h2>
+              <UserRoleBadges
+                ownerTag={profileUser.ownerTag}
+                staffRole={profileUser.staffRole}
+                customRoleBadge={profileUser.customRoleBadge}
+                size="sm"
+              />
               {profileUser.pronouns && (
                 <span className="px-2 py-0.5 rounded-full bg-[#FAF7F2] border border-[#EAE2D8] text-[11px] font-semibold text-[#6B5E58]">
                   {profileUser.pronouns}
@@ -428,9 +436,30 @@ export const ProfileScreen: React.FC<Props> = ({
               )}
             </div>
 
-            <p className="text-xs font-bold text-[#6B5E58]">
-              @{profileUser.username || profileUser.displayNameLower}
-            </p>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <p className="text-xs font-bold text-[#6B5E58]">
+                @{profileUser.username || profileUser.displayNameLower}
+              </p>
+              <button
+                type="button"
+                onClick={async () => {
+                  const handle = profileUser.username || profileUser.displayNameLower;
+                  const url = `${window.location.origin}/u/${handle}`;
+                  const shared = await shareNativeUrl({
+                    title: `${profileUser.displayName} (@${handle}) on MEFE`,
+                    text: profileUser.bio || `Explore @${handle}'s wardrobe & lookbooks on MEFE.`,
+                    url,
+                  });
+                  if (!shared) {
+                    navigator.clipboard?.writeText(url);
+                  }
+                  notify(`Profile link copied (/u/${handle}).`);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FAF7F2] border border-[#EAE2D8] hover:border-[#3C2F2F] text-[10px] font-bold text-[#3C2F2F] cursor-pointer"
+              >
+                <LinkIcon className="w-3 h-3 text-[#B84A34]" /> Share Profile
+              </button>
+            </div>
 
             {profileUser.bio && (
               <p className="text-sm text-[#3C2F2F] max-w-2xl leading-relaxed">{profileUser.bio}</p>

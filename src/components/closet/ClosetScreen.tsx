@@ -9,16 +9,19 @@ import {
   Heart,
   Pencil,
   Scissors,
+  Images,
 } from 'lucide-react';
 import { ClosetItem, CurrencyCode } from '../../types';
 import { translations, Language } from '../../i18n/translations';
 import { ClosetItemModal } from './ClosetItemModal';
+import { BatchImportModal } from './BatchImportModal';
 import { ClosetDoorsIntro } from './ClosetDoorsIntro';
 
 interface Props {
   items: ClosetItem[];
   searchQuery: string;
   onAddItem: (item: ClosetItem) => void;
+  onAddItemsBatch: (items: ClosetItem[]) => Promise<void>;
   onUpdateItem: (item: ClosetItem) => void;
   onDeleteItem: (itemId: string) => void;
   onShopSimilar: (query: string, item?: ClosetItem) => void;
@@ -32,6 +35,7 @@ export const ClosetScreen: React.FC<Props> = ({
   items,
   searchQuery,
   onAddItem,
+  onAddItemsBatch,
   onUpdateItem,
   onDeleteItem,
   onShopSimilar,
@@ -44,6 +48,7 @@ export const ClosetScreen: React.FC<Props> = ({
   const [activeItem, setActiveItem] = useState<ClosetItem | null>(null);
   const [editingItem, setEditingItem] = useState<ClosetItem | null>(null);
   const [isItemModalOpen, setIsItemModalOpen] = useState(false);
+  const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
 
   const t = translations[lang] || translations.en;
 
@@ -105,13 +110,25 @@ export const ClosetScreen: React.FC<Props> = ({
           </p>
         </div>
 
-        <button
-          onClick={openCreateModal}
-          className="flex items-center gap-2 px-5 py-3 rounded-2xl bg-[#3C2F2F] hover:bg-[#251D1D] text-white text-sm font-bold shadow-lg shadow-[#3C2F2F]/20 hover:scale-[1.01] active:scale-[0.98] transition cursor-pointer min-h-[44px]"
-        >
-          <Plus className="w-4 h-4 text-[#C5A059]" />
-          <span>{t.addNewItem}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setIsBatchModalOpen(true)}
+            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-white hover:bg-[#FAF7F2] text-[#3C2F2F] border border-[#C5A059]/60 text-xs sm:text-sm font-bold shadow-xs hover:border-[#3C2F2F] transition cursor-pointer min-h-[44px]"
+          >
+            <Images className="w-4 h-4 text-[#B84A34] shrink-0" />
+            <span>Batch Import (Up to 10)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-[#3C2F2F] hover:bg-[#251D1D] text-white text-xs sm:text-sm font-bold shadow-lg shadow-[#3C2F2F]/20 hover:scale-[1.01] active:scale-[0.98] transition cursor-pointer min-h-[44px]"
+          >
+            <Plus className="w-4 h-4 text-[#C5A059] shrink-0" />
+            <span>{t.addNewItem}</span>
+          </button>
+        </div>
       </div>
 
       {/* Filter Ribbon */}
@@ -146,12 +163,22 @@ export const ClosetScreen: React.FC<Props> = ({
           <p className="text-xs text-[#6E5E5E] max-w-sm mx-auto mb-5">
             Add your first garment from your Camera or Camera Roll to begin dressing by intention.
           </p>
-          <button
-            onClick={openCreateModal}
-            className="px-6 py-3 rounded-xl bg-[#B84A34] hover:bg-[#9C3C29] text-white text-xs font-bold shadow-md cursor-pointer min-h-[44px]"
-          >
-            + Add Your First Garment
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="px-6 py-3 rounded-xl bg-[#B84A34] hover:bg-[#9C3C29] text-white text-xs font-bold shadow-md cursor-pointer min-h-[44px]"
+            >
+              + Add Your First Garment
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsBatchModalOpen(true)}
+              className="px-5 py-3 rounded-xl bg-white border border-[#C5A059]/60 hover:border-[#3C2F2F] text-[#3C2F2F] text-xs font-bold shadow-xs cursor-pointer min-h-[44px] inline-flex items-center gap-1.5"
+            >
+              <Images className="w-4 h-4 text-[#B84A34]" /> Batch Import (Up to 10)
+            </button>
+          </div>
         </div>
       ) : filteredItems.length === 0 ? (
         <div className="text-center py-16 px-4 rounded-3xl bg-white border border-[#E6DDD0]">
@@ -389,6 +416,16 @@ export const ClosetScreen: React.FC<Props> = ({
         currency={currency}
         lang={lang}
         initialItem={editingItem}
+      />
+
+      {/* Multi-Photo Batch Import Modal (Up to 10 items) */}
+      <BatchImportModal
+        isOpen={isBatchModalOpen}
+        onClose={() => setIsBatchModalOpen(false)}
+        onSaveBatch={onAddItemsBatch}
+        userId={userId}
+        currency={currency}
+        lang={lang}
       />
     </div>
   );

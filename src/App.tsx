@@ -12,6 +12,12 @@ import {
   signOutFirebase,
   resendVerificationEmailFirebase,
 } from './lib/firebase';
+import { setMonitoringUser } from './lib/monitoring';
+import {
+  listenNativeAppUrlOpen,
+  registerNativePushNotifications,
+  syncNativeStatusBar,
+} from './utils/platform';
 import {
   User,
   ClosetItem,
@@ -30,6 +36,7 @@ import { Navbar } from './components/Navbar';
 import { Navigation, NavTab } from './components/Navigation';
 import { Footer } from './components/Footer';
 import { AuthScreen } from './components/auth/AuthScreen';
+import { AuthActionScreen, AuthActionParams } from './components/auth/AuthActionScreen';
 import { OnboardingFlow } from './components/onboarding/OnboardingFlow';
 import { ClosetScreen } from './components/closet/ClosetScreen';
 import { OutfitsScreen } from './components/outfits/OutfitsScreen';
@@ -52,6 +59,30 @@ import {
 import { MefeSymbol } from './components/MefeSymbol';
 import { WifiOff, CheckCircle2, Mail, X } from 'lucide-react';
 
+function detectAuthActionParams(): AuthActionParams | null {
+  if (typeof window === 'undefined') return null;
+
+  const pathname = window.location.pathname.toLowerCase();
+  const hash = window.location.hash;
+
+  if (pathname.startsWith('/auth/action')) {
+    const sp = new URLSearchParams(window.location.search);
+    const mode = sp.get('mode') || '';
+    const oobCode = sp.get('oobCode') || '';
+    if (mode) return { mode, oobCode };
+  }
+
+  if (hash.toLowerCase().startsWith('#/auth/action')) {
+    const qIdx = hash.indexOf('?');
+    const sp = new URLSearchParams(qIdx >= 0 ? hash.slice(qIdx + 1) : '');
+    const mode = sp.get('mode') || '';
+    const oobCode = sp.get('oobCode') || '';
+    if (mode) return { mode, oobCode };
+  }
+
+  return null;
+}
+
 function detectPublicRoute(): PublicRouteSlug | null {
   if (typeof window === 'undefined') return null;
   const raw = `${window.location.pathname} ${window.location.hash}`.toLowerCase();
@@ -66,13 +97,34 @@ function detectPublicRoute(): PublicRouteSlug | null {
   return null;
 }
 
-function detectProfileHashHandle(): string | null {
-  if (typeof window === 'undefined') return null;
-  const match = window.location.hash.match(/^#\/u\/([a-z0-9_.]{3,24})$/i);
-  return match ? match[1].toLowerCase() : null;
+function detectDeepLinkTarget(rawInput?: string): {
+  profileHandle: string | null;
+  postId: string | null;
+} {
+  if (typeof window === 'undefined') return { profileHandle: null, postId: null };
+
+  let combined = rawInput || '';
+  if (!combined) {
+    const sp = new URLSearchParams(window.location.search);
+    const deepParam = sp.get('deepLink') || '';
+    combined = `${deepParam} ${window.location.pathname} ${window.location.hash}`;
+  }
+
+  const profileMatch = combined.match(/(?:^|[\s#])\/u\/([a-z0-9_.]{3,24})(?:$|[\s/?#])/i);
+  const postMatch =
+    combined.match(/(?:^|[\s#])\/p\/([a-zA-Z0-9_-]{3,80})(?:$|[\s/?#])/) ||
+    combined.match(/#post=([a-zA-Z0-9_-]{3,80})/);
+
+  return {
+    profileHandle: profileMatch ? profileMatch[1].toLowerCase() : null,
+    postId: postMatch ? postMatch[1] : null,
+  };
 }
 
 export default function App() {
+  const [authActionParams, setAuthActionParams] = useState<AuthActionParams | null>(() =>
+    detectAuthActionParams()
+  );
   const [publicRoute, setPublicRoute] = useState<PublicRouteSlug | null>(() =>
     detectPublicRoute()
   );
@@ -94,6 +146,9 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [viewingProfileUser, setViewingProfileUser] = useState<User | null>(null);
+  const [highlightedPostId, setHighlightedPostId] = useState<string | null>(() =>
+    detectDeepLinkTarget().postId
+  );
   const [searchQuery, setSearchQuery] = useState('');
 
   // Deep-link seeds
@@ -144,46 +199,79 @@ export default function App() {
     setFollowRequests(storage.getPendingFollowRequestsForTarget(uid));
   }, []);
 
-  // Online/offline & hash route listeners
-  useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    const handleHashChange = () => {
-      setPublicRoute(detectPublicRoute());
-      const handle = detectProfileHashHandle();
-      if (handle) {
-        const found = storage.getUserByUsername(handle);
+  const applyDeepLinkNavigation = useCallback(
+    async (rawRoute?: string, viewerUid?: string) => {
+      const { profileHandle, postId } = detectDeepLinkTarget(rawRoute);
+      if (profileHandle) {
+        const found = await storage.fetchUserByUsernameCloud(profileHandle);
         if (found) {
           setViewingProfileUser(found);
           setActiveTab('profile');
         }
+      } else if (postId) {
+        await storage.fetchPostByIdCloud(postId, viewerUid);
+        if (viewerUid) setPosts(storage.getVisibleFeedPosts(viewerUid));
+        setHighlightedPostId(postId);
+        setActiveTab('home');
       }
+    },
+    []
+  );
+
+  // Online/offline, popstate/hashchange & Capacitor Universal/App Links listeners
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    const handleRouteSync = () => {
+      setAuthActionParams(detectAuthActionParams());
+      setPublicRoute(detectPublicRoute());
+      applyDeepLinkNavigation(undefined, currentUser?.uid);
     };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
-    window.addEventListener('hashchange', handleHashChange);
+    window.addEventListener('hashchange', handleRouteSync);
+    window.addEventListener('popstate', handleRouteSync);
+
+    let removeAppUrlListener: (() => void) | null = null;
+    listenNativeAppUrlOpen((routePath) => {
+      if (routePath.toLowerCase().startsWith('/auth/action')) {
+        const qIdx = routePath.indexOf('?');
+        const sp = new URLSearchParams(qIdx >= 0 ? routePath.slice(qIdx + 1) : '');
+        const mode = sp.get('mode') || '';
+        const oobCode = sp.get('oobCode') || '';
+        if (mode) setAuthActionParams({ mode, oobCode });
+        return;
+      }
+      applyDeepLinkNavigation(routePath, currentUser?.uid);
+    }).then((cleanup) => {
+      removeAppUrlListener = cleanup;
+    });
+
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
-      window.removeEventListener('hashchange', handleHashChange);
+      window.removeEventListener('hashchange', handleRouteSync);
+      window.removeEventListener('popstate', handleRouteSync);
+      if (removeAppUrlListener) removeAppUrlListener();
     };
-  }, []);
+  }, [applyDeepLinkNavigation, currentUser?.uid]);
 
-  // Apply Theme (Light / Espresso Dark / System) & Reduced Motion to document root
+  // Apply Theme (Light / Espresso Dark / System), Native StatusBar & Reduced Motion
   useEffect(() => {
     const appearance = currentUser?.settings?.appearance;
     const pref = appearance?.theme || 'light';
     const reduced = appearance?.reducedMotion || false;
 
     const applyTheme = () => {
-      const resolved =
+      const resolved: 'light' | 'dark' =
         pref === 'system'
           ? window.matchMedia?.('(prefers-color-scheme: dark)').matches
             ? 'dark'
             : 'light'
           : pref;
       document.documentElement.dataset.theme = resolved;
+      syncNativeStatusBar(resolved).catch(() => {});
     };
 
     applyTheme();
@@ -199,6 +287,25 @@ export default function App() {
       return () => mq.removeEventListener('change', applyTheme);
     }
   }, [currentUser?.settings?.appearance]);
+
+  // Observability user context + Native APNs/FCM Push Token registration
+  useEffect(() => {
+    setMonitoringUser(currentUser?.uid || null, currentUser?.username);
+    if (!currentUser) return;
+
+    applyDeepLinkNavigation(undefined, currentUser.uid);
+
+    let cleanupPush: (() => void) | null = null;
+    registerNativePushNotifications((token) => {
+      storage.registerDeviceFcmToken(currentUser.uid, token).catch(() => {});
+    }).then((fn) => {
+      cleanupPush = fn;
+    });
+
+    return () => {
+      if (cleanupPush) cleanupPush();
+    };
+  }, [currentUser?.uid, currentUser?.username, applyDeepLinkNavigation]);
 
   // Firebase Auth listener (resolves persisted session silently on app launch)
   useEffect(() => {
@@ -297,7 +404,7 @@ export default function App() {
     setViewingProfileUser(fresh);
     setActiveTab('profile');
     if (fresh.username) {
-      window.history.replaceState(null, '', `#/u/${fresh.username.toLowerCase()}`);
+      window.history.replaceState(null, '', `/u/${fresh.username.toLowerCase()}`);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -331,9 +438,22 @@ export default function App() {
   };
 
   const handleOpenPublicRoute = (slug: PublicRouteSlug) => {
-    window.location.hash = `#/${slug}`;
+    window.history.replaceState(null, '', `/${slug}`);
     setPublicRoute(slug);
   };
+
+  // 0. Custom Branded Firebase Auth Action Route (/auth/action?mode=resetPassword|verifyEmail&oobCode=...)
+  if (authActionParams) {
+    return (
+      <AuthActionScreen
+        params={authActionParams}
+        onContinueToApp={() => {
+          window.history.replaceState(null, '', '/');
+          setAuthActionParams(null);
+        }}
+      />
+    );
+  }
 
   // 1. Standalone Public Compliance Routes (accessible unauthenticated)
   if (publicRoute) {
@@ -341,7 +461,7 @@ export default function App() {
       <PublicCompliancePage
         slug={publicRoute}
         onBackToApp={() => {
-          window.location.hash = '';
+          window.history.replaceState(null, '', '/');
           setPublicRoute(null);
         }}
         onDeleteAccount={currentUser ? handleDeleteAccount : undefined}
@@ -500,7 +620,8 @@ export default function App() {
         onSignOut={handleSignOut}
         onGoHome={() => {
           setActiveTab('home');
-          window.history.replaceState(null, '', window.location.pathname);
+          setHighlightedPostId(null);
+          window.history.replaceState(null, '', '/');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
       />
@@ -512,7 +633,8 @@ export default function App() {
           onTabChange={(tab) => {
             setActiveTab(tab);
             if (tab !== 'profile') {
-              window.history.replaceState(null, '', window.location.pathname);
+              setHighlightedPostId(null);
+              window.history.replaceState(null, '', '/');
             }
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
@@ -526,6 +648,7 @@ export default function App() {
               currentUser={currentUser}
               outfits={outfits}
               closetItems={closetItems}
+              highlightedPostId={highlightedPostId}
               onToggleLike={(postId) => {
                 storage.toggleLike(postId, currentUser);
                 setPosts(storage.getVisibleFeedPosts(currentUser.uid));
@@ -575,6 +698,11 @@ export default function App() {
                 storage.addClosetItem(item);
                 setClosetItems(storage.getClosetItems(currentUser.uid));
                 showToast(`Added "${item.name}" to Closet.`);
+              }}
+              onAddItemsBatch={async (batchItems) => {
+                await storage.addClosetItemsBatch(batchItems);
+                setClosetItems(storage.getClosetItems(currentUser.uid));
+                showToast(`Imported ${batchItems.length} wardrobe piece${batchItems.length === 1 ? '' : 's'} to Closet.`);
               }}
               onUpdateItem={(item) => {
                 storage.updateClosetItem(item);
@@ -646,6 +774,8 @@ export default function App() {
                   authorDisplayName: currentUser.displayName,
                   authorUsername: currentUser.username || currentUser.displayNameLower,
                   authorPhotoURL: currentUser.photoURL,
+                  authorOwnerTag: currentUser.ownerTag,
+                  authorRoleBadge: currentUser.customRoleBadge,
                   mediaUrl: outfit.previewImageUrl || null,
                   caption: `Dressed for "${outfit.moodTarget}" — ${outfit.name} #MEFE`,
                   visibility: currentUser.settings.privacy.defaultPostVisibility,
@@ -724,7 +854,7 @@ export default function App() {
                   ? () => {
                       setViewingProfileUser(null);
                       setActiveTab('home');
-                      window.history.replaceState(null, '', window.location.pathname);
+                      window.history.replaceState(null, '', '/');
                     }
                   : undefined
               }

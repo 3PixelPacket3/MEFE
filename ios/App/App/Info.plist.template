@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  MEFE iOS Info.plist Production Keys Template (iOS 26 SDK / Xcode 16+)
+  Merge these keys into ios/App/App/Info.plist after running `npx cap add ios`.
+  Also add Associated Domains capability in Xcode Signing & Capabilities:
+    applinks:mefe.app
+    webcredentials:mefe.app
+  And enable "Sign in with Apple" + "Push Notifications" capabilities.
+-->
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key>
+  <string>MEFE</string>
+  <key>NSCameraUsageDescription</key>
+  <string>MEFE uses your camera so you can photograph garments for your digital closet, capture outfit check-ins, and personalize your studio avatar.</string>
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>MEFE accesses your photo library so you can batch-import wardrobe pieces, crop your profile banner, and share editorial looks.</string>
+  <key>NSPhotoLibraryAddUsageDescription</key>
+  <string>MEFE saves exported lookbook composites to your photo library when requested.</string>
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
+  <key>UIBackgroundModes</key>
+  <array>
+    <string>remote-notification</string>
+  </array>
+  <key>UIViewControllerBasedStatusBarAppearance</key>
+  <true/>
+</dict>
+</plist>

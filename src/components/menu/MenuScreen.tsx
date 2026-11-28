@@ -15,6 +15,7 @@ import { User } from '../../types';
 import { translations, Language } from '../../i18n/translations';
 import { LegalTab } from '../legal/LegalModal';
 import { PATCH_NOTES } from '../../data/patchNotes';
+import { UserRoleBadges } from '../common/UserRoleBadges';
 
 interface Props {
   user: User;
@@ -77,11 +78,16 @@ export const MenuScreen: React.FC<Props> = ({
             </div>
           )}
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h3 className="font-bold text-base text-[#3C2F2F] group-hover:text-[#B84A34] transition truncate">
                 {user.displayName}
               </h3>
-              {user.role === 'admin' && (
+              <UserRoleBadges
+                ownerTag={user.ownerTag}
+                staffRole={user.staffRole}
+                customRoleBadge={user.customRoleBadge}
+              />
+              {user.role === 'admin' && !user.ownerTag && user.staffRole === 'user' && (
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#3C2F2F] text-[#F3DFB0] shrink-0">
                   Admin
                 </span>

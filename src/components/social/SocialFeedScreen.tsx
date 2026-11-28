@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Heart,
   MessageCircle,
@@ -25,6 +25,8 @@ import {
   Globe,
   Users,
   Lock,
+  Sparkles,
+  Compass,
 } from 'lucide-react';
 import {
   Post,
@@ -38,14 +40,16 @@ import {
 import { translations, Language } from '../../i18n/translations';
 import { storage } from '../../services/storageService';
 import { CameraCaptureModal } from '../camera/CameraCaptureModal';
+import { UserRoleBadges } from '../common/UserRoleBadges';
 import { compressImageToWebP, uploadImageToStorage } from '../../utils/imageUtils';
-import { isNativePlatform, pickNativePhoto } from '../../utils/platform';
+import { isNativePlatform, pickNativePhoto, shareNativeUrl } from '../../utils/platform';
 
 interface Props {
   posts: Post[];
   currentUser: User;
   outfits: Outfit[];
   closetItems: ClosetItem[];
+  highlightedPostId?: string | null;
   onToggleLike: (postId: string) => void;
   onToggleBookmark: (post: Post) => void;
   onAddComment: (postId: string, commentText: string) => void;
@@ -65,6 +69,7 @@ export const SocialFeedScreen: React.FC<Props> = ({
   currentUser,
   outfits,
   closetItems,
+  highlightedPostId = null,
   onToggleLike,
   onToggleBookmark,
   onAddComment,
@@ -78,7 +83,7 @@ export const SocialFeedScreen: React.FC<Props> = ({
   onSocialUpdated,
   lang,
 }) => {
-  const [feedMode, setFeedMode] = useState<'following' | 'everyone'>('everyone');
+  const [feedMode, setFeedMode] = useState<'explore' | 'following'>('explore');
   const [isNewPostModalOpen, setIsNewPostModalOpen] = useState(false);
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
   const [showGuidelinesModal, setShowGuidelinesModal] = useState(false);
@@ -112,24 +117,41 @@ export const SocialFeedScreen: React.FC<Props> = ({
   const [mediaUrl, setMediaUrl] = useState('');
   const [pendingBlob, setPendingBlob] = useState<Blob | null>(null);
   const [selectedOutfitId, setSelectedOutfitId] = useState<string | null>(null);
+  const [isEditorialFeatured, setIsEditorialFeatured] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
 
   const cameraRollInputRef = useRef<HTMLInputElement>(null);
   const t = translations[lang] || translations.en;
+
+  const canFeatureEditorial =
+    currentUser.role === 'admin' ||
+    currentUser.ownerTag ||
+    currentUser.staffRole === 'head_of_content' ||
+    currentUser.staffRole === 'head_admin' ||
+    currentUser.staffRole === 'co_owner';
 
   const notify = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 3500);
   };
 
+  useEffect(() => {
+    if (!highlightedPostId) return;
+    setFeedMode('explore');
+    const el = document.getElementById(`mefe-post-${highlightedPostId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [highlightedPostId, posts.length]);
+
   const followingIds = new Set(storage.getFollowing(currentUser.uid).map((f) => f.followingId));
 
-  const visiblePosts = posts.filter((post) => {
-    if (feedMode === 'following') {
-      return post.authorId === currentUser.uid || followingIds.has(post.authorId);
-    }
-    return true;
-  });
+  // Derive Explore (editorial featured pinned first, then chronological public posts) vs Following
+  void posts;
+  const visiblePosts =
+    feedMode === 'following'
+      ? storage.getFollowingFeedPosts(currentUser.uid)
+      : storage.getExploreFeedPosts(currentUser.uid);
 
   const activeCommentsPost = posts.find((p) => p.postId === commentsDrawerPostId) || null;
 
@@ -228,6 +250,9 @@ export const SocialFeedScreen: React.FC<Props> = ({
         authorDisplayName: currentUser.displayName,
         authorUsername: currentUser.username || currentUser.displayNameLower,
         authorPhotoURL: currentUser.photoURL,
+        authorOwnerTag: currentUser.ownerTag,
+        authorRoleBadge: currentUser.customRoleBadge,
+        isEditorialFeatured: canFeatureEditorial && visibility === 'everyone' ? isEditorialFeatured : false,
         visibility,
         mediaUrl: finalMediaUrl,
         mediaStoragePath,
@@ -252,6 +277,7 @@ export const SocialFeedScreen: React.FC<Props> = ({
       setMediaUrl('');
       setPendingBlob(null);
       setSelectedOutfitId(null);
+      setIsEditorialFeatured(false);
       notify('Your look is live.');
     } finally {
       setIsPublishing(false);
@@ -309,29 +335,31 @@ export const SocialFeedScreen: React.FC<Props> = ({
         </button>
       </div>
 
-      {/* Feed Tabs */}
-      <div className="flex items-center p-1 bg-[#F3EDE3] border border-[#EAE2D8] rounded-2xl">
+      {/* Sticky Segmented Explore & Following Feed Tabs */}
+      <div className="sticky top-16 z-20 flex items-center p-1 bg-[#F3EDE3]/95 backdrop-blur-md border border-[#EAE2D8] rounded-2xl shadow-2xs">
         <button
           type="button"
-          onClick={() => setFeedMode('everyone')}
-          className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] ${
-            feedMode === 'everyone'
+          onClick={() => setFeedMode('explore')}
+          className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer min-h-[42px] inline-flex items-center justify-center gap-1.5 ${
+            feedMode === 'explore'
               ? 'bg-[#3C2F2F] text-white shadow-xs'
               : 'text-[#6B5E58] hover:text-[#3C2F2F]'
           }`}
         >
-          For You / Community
+          <Compass className="w-3.5 h-3.5 text-[#C5A059]" />
+          <span>Explore</span>
         </button>
         <button
           type="button"
           onClick={() => setFeedMode('following')}
-          className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] ${
+          className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer min-h-[42px] inline-flex items-center justify-center gap-1.5 ${
             feedMode === 'following'
               ? 'bg-[#3C2F2F] text-white shadow-xs'
               : 'text-[#6B5E58] hover:text-[#3C2F2F]'
           }`}
         >
-          Following ({followingIds.size})
+          <Users className="w-3.5 h-3.5" />
+          <span>Following ({followingIds.size})</span>
         </button>
       </div>
 
@@ -340,28 +368,62 @@ export const SocialFeedScreen: React.FC<Props> = ({
         {visiblePosts.length === 0 ? (
           <div className="p-10 text-center bg-white rounded-3xl border border-[#EAE2D8] space-y-3">
             <Users className="w-10 h-10 text-[#A67F38] mx-auto" />
-            <h4 className="font-serif font-bold text-base text-[#3C2F2F]">Your feed is ready</h4>
+            <h4 className="font-serif font-bold text-base text-[#3C2F2F]">
+              {feedMode === 'following' ? 'Follow creators to curate your Following feed' : 'Explore is ready for your first look'}
+            </h4>
             <p className="text-xs text-[#6B5E58] max-w-sm mx-auto">
-              Share your first outfit look or search for people by @username to follow their style.
+              {feedMode === 'following'
+                ? 'Switch to Explore to discover community looks, or search @username to follow stylists you love.'
+                : 'Share your first editorial lookbook or outfit photo to inspire the MEFE community.'}
             </p>
-            <button
-              type="button"
-              onClick={openShareLookFlow}
-              className="px-5 py-2.5 rounded-xl bg-[#B84A34] hover:bg-[#9C3C29] text-white text-xs font-bold cursor-pointer min-h-[44px]"
-            >
-              Post Your First Look
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {feedMode === 'following' && (
+                <button
+                  type="button"
+                  onClick={() => setFeedMode('explore')}
+                  className="px-4 py-2.5 rounded-xl bg-white border border-[#D8CFC4] text-[#3C2F2F] text-xs font-bold cursor-pointer min-h-[44px]"
+                >
+                  Browse Explore
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openShareLookFlow}
+                className="px-5 py-2.5 rounded-xl bg-[#B84A34] hover:bg-[#9C3C29] text-white text-xs font-bold cursor-pointer min-h-[44px]"
+              >
+                Post Your First Look
+              </button>
+            </div>
           </div>
         ) : (
           visiblePosts.map((post) => {
             const isAuthor = post.authorId === currentUser.uid;
             const menuOpen = openMenuPostId === post.postId;
+            const liveAuthor = storage.getUserByUid(post.authorId);
+            const authorOwnerTag = liveAuthor ? liveAuthor.ownerTag : Boolean(post.authorOwnerTag);
+            const authorStaffRole = liveAuthor?.staffRole || 'user';
+            const authorCustomBadge = liveAuthor
+              ? liveAuthor.customRoleBadge
+              : post.authorRoleBadge || null;
+            const isHighlighted = highlightedPostId === post.postId;
 
             return (
               <article
+                id={`mefe-post-${post.postId}`}
                 key={post.postId}
-                className="rounded-3xl bg-white border border-[#EAE2D8] shadow-xs overflow-hidden"
+                className={`rounded-3xl bg-white border shadow-xs overflow-hidden transition ${
+                  isHighlighted
+                    ? 'border-[#C5A059] ring-2 ring-[#C5A059]/45'
+                    : 'border-[#EAE2D8]'
+                }`}
               >
+                {post.isEditorialFeatured && (
+                  <div className="px-4 py-1.5 bg-gradient-to-r from-[#3C2F2F] via-[#2B201E] to-[#3C2F2F] text-[#F3DFB0] text-[10px] font-extrabold uppercase tracking-widest flex items-center gap-1.5">
+                    <Sparkles className="w-3 h-3 text-[#C5A059]" />
+                    <span>MEFE Editorial Pick</span>
+                  </div>
+                )}
+
                 {/* Header */}
                 <div className="p-4 flex items-center justify-between border-b border-[#F3EDE3] gap-2">
                   <button
@@ -381,9 +443,16 @@ export const SocialFeedScreen: React.FC<Props> = ({
                       )}
                     </div>
                     <div className="min-w-0">
-                      <p className="font-bold text-sm text-[#3C2F2F] group-hover:text-[#B84A34] transition truncate">
-                        {post.authorDisplayName}
-                      </p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="font-bold text-sm text-[#3C2F2F] group-hover:text-[#B84A34] transition truncate">
+                          {post.authorDisplayName}
+                        </p>
+                        <UserRoleBadges
+                          ownerTag={authorOwnerTag}
+                          staffRole={authorStaffRole}
+                          customRoleBadge={authorCustomBadge}
+                        />
+                      </div>
                       <p className="text-[11px] text-[#6B5E58] truncate">
                         @{post.authorUsername} •{' '}
                         {new Date(post.createdAt).toLocaleDateString(undefined, {
@@ -437,15 +506,23 @@ export const SocialFeedScreen: React.FC<Props> = ({
 
                           <button
                             type="button"
-                            onClick={() => {
-                              navigator.clipboard?.writeText(`${window.location.origin}${window.location.pathname}#post=${post.postId}`);
+                            onClick={async () => {
+                              const shareUrl = `${window.location.origin}/p/${post.postId}`;
                               setOpenMenuPostId(null);
-                              notify('Post link copied to clipboard.');
+                              const shared = await shareNativeUrl({
+                                title: `Look by @${post.authorUsername} on MEFE`,
+                                text: post.caption,
+                                url: shareUrl,
+                              });
+                              if (!shared) {
+                                navigator.clipboard?.writeText(shareUrl);
+                              }
+                              notify('Permalink copied & ready to share.');
                             }}
                             className="w-full px-4 py-2.5 text-left hover:bg-[#FAF7F2] flex items-center gap-2 text-[#3C2F2F] cursor-pointer"
                           >
                             <LinkIcon className="w-4 h-4 text-[#6B5E58]" />
-                            <span>Copy Link</span>
+                            <span>Share / Copy Link</span>
                           </button>
 
                           {isAuthor ? (
@@ -718,16 +795,36 @@ export const SocialFeedScreen: React.FC<Props> = ({
                           )}
                         </button>
                         <div className="min-w-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCommentsDrawerPostId(null);
-                              handleOpenAuthor(c.authorId);
-                            }}
-                            className="text-xs font-bold text-[#3C2F2F] hover:text-[#B84A34] cursor-pointer"
-                          >
-                            @{c.authorUsername || c.authorDisplayName}
-                          </button>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCommentsDrawerPostId(null);
+                                handleOpenAuthor(c.authorId);
+                              }}
+                              className="text-xs font-bold text-[#3C2F2F] hover:text-[#B84A34] cursor-pointer"
+                            >
+                              @{c.authorUsername || c.authorDisplayName}
+                            </button>
+                            {(() => {
+                              const commentAuthor = storage.getUserByUid(c.authorId);
+                              return (
+                                <UserRoleBadges
+                                  ownerTag={
+                                    commentAuthor
+                                      ? commentAuthor.ownerTag
+                                      : Boolean(c.authorOwnerTag)
+                                  }
+                                  staffRole={commentAuthor?.staffRole || 'user'}
+                                  customRoleBadge={
+                                    commentAuthor
+                                      ? commentAuthor.customRoleBadge
+                                      : c.authorRoleBadge || null
+                                  }
+                                />
+                              );
+                            })()}
+                          </div>
                           <p className="text-xs text-[#3C2F2F] mt-0.5 leading-relaxed">{c.text}</p>
                         </div>
                       </div>
@@ -1021,6 +1118,26 @@ export const SocialFeedScreen: React.FC<Props> = ({
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#D8CFC4] bg-white"
                 />
               </div>
+
+              {canFeatureEditorial && visibility === 'everyone' && (
+                <label className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#FAF7F2] border border-[#C5A059]/50 cursor-pointer">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[#A67F38] shrink-0" />
+                    <div>
+                      <p className="text-xs font-bold text-[#3C2F2F]">Feature on Explore</p>
+                      <p className="text-[11px] text-[#6B5E58]">
+                        Pin this lookbook at the top of the community Explore feed.
+                      </p>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={isEditorialFeatured}
+                    onChange={(e) => setIsEditorialFeatured(e.target.checked)}
+                    className="w-5 h-5 accent-[#B84A34]"
+                  />
+                </label>
+              )}
 
               <div className="pt-2 flex justify-end gap-2 border-t border-[#EAE2D8]">
                 <button

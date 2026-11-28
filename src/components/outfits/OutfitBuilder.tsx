@@ -10,6 +10,8 @@ import {
   RotateCcw,
   ArrowUp,
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   X,
   Globe,
   Lock,
@@ -19,6 +21,7 @@ import {
   ChevronRight,
   Loader2,
   Move,
+  Maximize2,
 } from 'lucide-react';
 import {
   AvatarConfig,
@@ -29,14 +32,15 @@ import {
   OutfitItemPlacement,
 } from '../../types';
 import {
-  CATEGORY_ANCHORS,
   STARTER_WARDROBE_ITEMS,
   STUDIO_STAGE_BG_URL,
+  getMappedAnchorForGarment,
   resolveStudioModel,
 } from '../../data/studioAnchors';
 import { loadTransparentStudioAsset } from '../../utils/canvasCutout';
 import { compositeOutfitToTransparentWebP } from '../../utils/studioComposite';
 import { uploadImageToStorage } from '../../utils/imageUtils';
+import { triggerHaptic } from '../../utils/platform';
 import { AvatarPersonalizeModal } from './AvatarPersonalizeModal';
 import { translations, Language } from '../../i18n/translations';
 
@@ -76,15 +80,18 @@ export const OutfitBuilder: React.FC<Props> = ({
   const t = translations[lang] || translations.en;
   const stageRef = useRef<HTMLDivElement | null>(null);
 
-  // Equipped garments & per-item placements
   const [equippedIds, setEquippedIds] = useState<string[]>(() =>
     (initialSelectedItems || []).map((i) => i.itemId)
   );
   const [placements, setPlacements] = useState<Record<string, OutfitItemPlacement>>(() => {
     const map: Record<string, OutfitItemPlacement> = {};
     (initialSelectedItems || []).forEach((item) => {
-      const anchor = CATEGORY_ANCHORS[item.category] || CATEGORY_ANCHORS.tops;
-      map[item.itemId] = { x: 0, y: 0, zIndex: anchor.zIndex, scale: 1 };
+      const anchor = getMappedAnchorForGarment(
+        avatarConfig.baseModelId,
+        item.category,
+        item.garmentCut
+      );
+      map[item.itemId] = { x: 0, y: 0, zIndex: anchor.zIndex, scale: 1, scaleX: 1, scaleY: 1 };
     });
     return map;
   });
@@ -92,6 +99,7 @@ export const OutfitBuilder: React.FC<Props> = ({
   const [showZoneHints, setShowZoneHints] = useState(
     () => !initialSelectedItems || initialSelectedItems.length === 0
   );
+  const [isDragOverStage, setIsDragOverStage] = useState(false);
 
   // Wardrobe Rail controls
   const [railCategory, setRailCategory] = useState<'all' | ClothingCategory>('all');
@@ -99,7 +107,7 @@ export const OutfitBuilder: React.FC<Props> = ({
     () => closetItems.length === 0
   );
 
-  // Transparent cutout URL cache for base model & garments
+  // Transparent cutout URL cache
   const [resolvedBaseModelUrl, setResolvedBaseModelUrl] = useState<string>('');
   const [resolvedGarmentUrls, setResolvedGarmentUrls] = useState<Record<string, string>>({});
 
@@ -120,16 +128,17 @@ export const OutfitBuilder: React.FC<Props> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
 
-  // Dragging state for micro-nudging equipped garments
+  // Pointer drag / resize state on stage
   const dragStateRef = useRef<{
+    mode: 'move' | 'resize';
     itemId: string;
     startClientX: number;
     startClientY: number;
     origX: number;
     origY: number;
+    origScale: number;
   } | null>(null);
 
-  // Sync external seeds
   useEffect(() => {
     if (initialMoodTarget) setMoodTarget(initialMoodTarget);
   }, [initialMoodTarget]);
@@ -148,15 +157,18 @@ export const OutfitBuilder: React.FC<Props> = ({
       setEquippedIds(initialSelectedItems.map((i) => i.itemId));
       const map: Record<string, OutfitItemPlacement> = {};
       initialSelectedItems.forEach((item) => {
-        const anchor = CATEGORY_ANCHORS[item.category] || CATEGORY_ANCHORS.tops;
-        map[item.itemId] = { x: 0, y: 0, zIndex: anchor.zIndex, scale: 1 };
+        const anchor = getMappedAnchorForGarment(
+          avatarConfig.baseModelId,
+          item.category,
+          item.garmentCut
+        );
+        map[item.itemId] = { x: 0, y: 0, zIndex: anchor.zIndex, scale: 1, scaleX: 1, scaleY: 1 };
       });
       setPlacements(map);
       setShowZoneHints(false);
     }
-  }, [initialSelectedItems]);
+  }, [initialSelectedItems, avatarConfig.baseModelId]);
 
-  // Combined item catalog (user's closet + optional non-destructive starter pieces)
   const railCatalog = useMemo(() => {
     return useStarterPieces ? [...closetItems, ...STARTER_WARDROBE_ITEMS] : closetItems;
   }, [closetItems, useStarterPieces]);
@@ -169,7 +181,7 @@ export const OutfitBuilder: React.FC<Props> = ({
 
   const activeModel = resolveStudioModel(avatarConfig.baseModelId);
 
-  // Load transparent base model cutout (or custom full-body photo)
+  // Load transparent base model cutout (row-aware + chroma-protected, zero tank/shoulder holes)
   useEffect(() => {
     let active = true;
     if (avatarConfig.mode === 'custom_fullbody' && avatarConfig.customBodyUrl) {
@@ -177,10 +189,11 @@ export const OutfitBuilder: React.FC<Props> = ({
       return;
     }
     loadTransparentStudioAsset(activeModel.imageUrl, {
-      tolerance: 20,
+      tolerance: 26,
       feather: 1,
       trim: false,
-      maxDimension: 1024,
+      knockoutEnclosedPureWhite: false,
+      maxDimension: 1080,
     }).then((url) => {
       if (active) setResolvedBaseModelUrl(url);
     });
@@ -189,7 +202,7 @@ export const OutfitBuilder: React.FC<Props> = ({
     };
   }, [avatarConfig.mode, avatarConfig.customBodyUrl, activeModel.imageUrl]);
 
-  // Auto-remove white backdrops on starter garments & user garments lacking a saved transparentPngUrl
+  // Auto-remove studio white backdrops on starter & uploaded garments (preserving cream wool 100%)
   useEffect(() => {
     let active = true;
     railCatalog.forEach((item) => {
@@ -198,13 +211,13 @@ export const OutfitBuilder: React.FC<Props> = ({
         setResolvedGarmentUrls((prev) => ({ ...prev, [item.itemId]: item.transparentPngUrl! }));
         return;
       }
-      if (item.itemId.startsWith('starter_')) {
-        const tol = item.itemId.includes('trousers_cream') ? 16 : 24;
+      if (item.itemId.startsWith('starter_') || item.imageUrl.startsWith('data:')) {
         loadTransparentStudioAsset(item.imageUrl, {
-          tolerance: tol,
+          tolerance: 24,
           feather: 1,
           trim: true,
-          maxDimension: 720,
+          knockoutEnclosedPureWhite: true,
+          maxDimension: 760,
         }).then((url) => {
           if (active) setResolvedGarmentUrls((prev) => ({ ...prev, [item.itemId]: url }));
         });
@@ -220,24 +233,28 @@ export const OutfitBuilder: React.FC<Props> = ({
     [equippedIds, itemById]
   );
 
-  const toggleEquipItem = (item: ClosetItem) => {
+  const equipOrSnapItem = (
+    item: ClosetItem,
+    customOffset?: { xPct: number; yPct: number }
+  ) => {
     setShowZoneHints(false);
-    if (equippedIds.includes(item.itemId)) {
-      setEquippedIds((prev) => prev.filter((id) => id !== item.itemId));
-      if (activeLayerId === item.itemId) setActiveLayerId(null);
-      return;
-    }
+    triggerHaptic('LIGHT');
 
     setEquippedIds((prev) => {
-      // Smart slot conflict resolution: dresses replace tops/bottoms and vice versa;
-      // same category replaces prior piece in that slot (except accessories where multiple allowed)
       const filtered = prev.filter((id) => {
+        if (id === item.itemId) return false;
         const existing = itemById.get(id);
         if (!existing) return false;
-        if (item.category === 'dresses' && (existing.category === 'tops' || existing.category === 'bottoms')) {
+        if (
+          item.category === 'dresses' &&
+          (existing.category === 'tops' || existing.category === 'bottoms')
+        ) {
           return false;
         }
-        if ((item.category === 'tops' || item.category === 'bottoms') && existing.category === 'dresses') {
+        if (
+          (item.category === 'tops' || item.category === 'bottoms') &&
+          existing.category === 'dresses'
+        ) {
           return false;
         }
         if (item.category !== 'accessories' && existing.category === item.category) {
@@ -248,12 +265,33 @@ export const OutfitBuilder: React.FC<Props> = ({
       return [...filtered, item.itemId];
     });
 
-    const anchor = CATEGORY_ANCHORS[item.category] || CATEGORY_ANCHORS.tops;
+    const anchor = getMappedAnchorForGarment(
+      avatarConfig.baseModelId,
+      item.category,
+      item.garmentCut
+    );
+
     setPlacements((prev) => ({
       ...prev,
-      [item.itemId]: prev[item.itemId] || { x: 0, y: 0, zIndex: anchor.zIndex, scale: 1 },
+      [item.itemId]: {
+        x: customOffset ? Math.max(-35, Math.min(35, customOffset.xPct)) : 0,
+        y: customOffset ? Math.max(-35, Math.min(35, customOffset.yPct)) : 0,
+        zIndex: prev[item.itemId]?.zIndex ?? anchor.zIndex,
+        scale: prev[item.itemId]?.scale ?? 1,
+        scaleX: prev[item.itemId]?.scaleX ?? 1,
+        scaleY: prev[item.itemId]?.scaleY ?? 1,
+      },
     }));
     setActiveLayerId(item.itemId);
+  };
+
+  const toggleEquipItem = (item: ClosetItem) => {
+    if (equippedIds.includes(item.itemId)) {
+      setEquippedIds((prev) => prev.filter((id) => id !== item.itemId));
+      if (activeLayerId === item.itemId) setActiveLayerId(null);
+      return;
+    }
+    equipOrSnapItem(item);
   };
 
   const updateLayerPlacement = (
@@ -262,23 +300,63 @@ export const OutfitBuilder: React.FC<Props> = ({
   ) => {
     setPlacements((prev) => {
       const item = itemById.get(itemId);
-      const anchor = CATEGORY_ANCHORS[item?.category || 'tops'] || CATEGORY_ANCHORS.tops;
-      const cur = prev[itemId] || { x: 0, y: 0, zIndex: anchor.zIndex, scale: 1 };
+      const anchor = getMappedAnchorForGarment(
+        avatarConfig.baseModelId,
+        item?.category || 'tops',
+        item?.garmentCut
+      );
+      const cur = prev[itemId] || {
+        x: 0,
+        y: 0,
+        zIndex: anchor.zIndex,
+        scale: 1,
+        scaleX: 1,
+        scaleY: 1,
+      };
       return { ...prev, [itemId]: updater(cur) };
     });
   };
 
-  // Pointer drag-to-nudge on equipped garment
-  const handleGarmentPointerDown = (e: React.PointerEvent, itemId: string) => {
+  // HTML5 Drag-and-Drop from Rail onto Stage
+  const handleRailDragStart = (e: React.DragEvent, itemId: string) => {
+    e.dataTransfer.setData('text/plain', itemId);
+    e.dataTransfer.effectAllowed = 'copyMove';
+  };
+
+  const handleStageDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!isDragOverStage) setIsDragOverStage(true);
+  };
+
+  const handleStageDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOverStage(false);
+    const droppedId = e.dataTransfer.getData('text/plain');
+    const item = itemById.get(droppedId);
+    if (!item) return;
+
+    // Snap directly onto the model's anatomical zone by default (professional mapped behavior)
+    equipOrSnapItem(item);
+  };
+
+  // On-stage pointer move / resize
+  const handleGarmentPointerDown = (
+    e: React.PointerEvent,
+    itemId: string,
+    mode: 'move' | 'resize' = 'move'
+  ) => {
     e.stopPropagation();
     setActiveLayerId(itemId);
     const cur = placements[itemId] || { x: 0, y: 0, zIndex: 30, scale: 1 };
     dragStateRef.current = {
+      mode,
       itemId,
       startClientX: e.clientX,
       startClientY: e.clientY,
       origX: cur.x,
       origY: cur.y,
+      origScale: cur.scale,
     };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
@@ -288,12 +366,21 @@ export const OutfitBuilder: React.FC<Props> = ({
     const stage = stageRef.current;
     if (!drag || !stage) return;
     const rect = stage.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    if (drag.mode === 'resize') {
+      const delta = (e.clientX - drag.startClientX + (e.clientY - drag.startClientY)) / 180;
+      const nextScale = Math.max(0.45, Math.min(2.1, Math.round((drag.origScale + delta) * 100) / 100));
+      updateLayerPlacement(drag.itemId, (cur) => ({ ...cur, scale: nextScale }));
+      return;
+    }
+
     const dxPct = ((e.clientX - drag.startClientX) / rect.width) * 100;
     const dyPct = ((e.clientY - drag.startClientY) / rect.height) * 100;
     updateLayerPlacement(drag.itemId, (cur) => ({
       ...cur,
-      x: Math.max(-40, Math.min(40, Math.round((drag.origX + dxPct) * 10) / 10)),
-      y: Math.max(-40, Math.min(40, Math.round((drag.origY + dyPct) * 10) / 10)),
+      x: Math.max(-45, Math.min(45, Math.round((drag.origX + dxPct) * 10) / 10)),
+      y: Math.max(-45, Math.min(45, Math.round((drag.origY + dyPct) * 10) / 10)),
     }));
   };
 
@@ -319,16 +406,26 @@ export const OutfitBuilder: React.FC<Props> = ({
     try {
       const outfitId = `outfit_${Date.now()}`;
       const layers = equippedItems.map((item) => {
-        const anchor = CATEGORY_ANCHORS[item.category] || CATEGORY_ANCHORS.tops;
+        const anchor = getMappedAnchorForGarment(
+          avatarConfig.baseModelId,
+          item.category,
+          item.garmentCut
+        );
         return {
           item,
           resolvedImageUrl:
             resolvedGarmentUrls[item.itemId] || item.transparentPngUrl || item.imageUrl,
-          placement: placements[item.itemId] || { x: 0, y: 0, zIndex: anchor.zIndex, scale: 1 },
+          placement: placements[item.itemId] || {
+            x: 0,
+            y: 0,
+            zIndex: anchor.zIndex,
+            scale: 1,
+            scaleX: 1,
+            scaleY: 1,
+          },
         };
       });
 
-      // Composite crisp 360x720 transparent WebP (no stage_bg.jpg)
       const composite = await compositeOutfitToTransparentWebP({
         avatarConfig,
         layers,
@@ -361,10 +458,17 @@ export const OutfitBuilder: React.FC<Props> = ({
         updatedAt: now,
       };
 
+      triggerHaptic('MEDIUM');
       onSaveOutfit(outfit);
       setIsSaveModalOpen(false);
       setOutfitName('');
-      setSaveSuccess(`Saved "${outfit.name}"${scheduledDates.length ? ` (${scheduledDates.length} date${scheduledDates.length > 1 ? 's' : ''})` : ''}`);
+      setSaveSuccess(
+        `Saved "${outfit.name}"${
+          scheduledDates.length
+            ? ` (${scheduledDates.length} date${scheduledDates.length > 1 ? 's' : ''})`
+            : ''
+        }`
+      );
       setTimeout(() => setSaveSuccess(null), 3500);
     } finally {
       setIsSaving(false);
@@ -389,7 +493,6 @@ export const OutfitBuilder: React.FC<Props> = ({
   const activeLayerItem = activeLayerId ? itemById.get(activeLayerId) : null;
   const activeLayerPlacement = activeLayerId ? placements[activeLayerId] : null;
 
-  // Mini month calendar grid inside Save & Schedule Modal
   const pYear = pickerMonthDate.getFullYear();
   const pMonth = pickerMonthDate.getMonth();
   const pFirstDay = new Date(pYear, pMonth, 1).getDay();
@@ -453,30 +556,35 @@ export const OutfitBuilder: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Main Editorial Studio Split: Left 1:2 Stage | Right '90s Clueless Wardrobe Rail */}
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(280px,360px)_minmax(0,1fr)] gap-5 items-start fold-split-container">
-        {/* LEFT: Vertical 1:2 Editorial Lookbook Stage */}
+      {/* Main Editorial Studio Split: Left True-Ratio 1:2 Stage | Right '90s Clueless Wardrobe Rail */}
+      <div className="grid grid-cols-1 xl:grid-cols-[360px_minmax(0,1fr)] gap-5 items-start fold-split-container">
+        {/* LEFT: Strict Aspect-Preserving 1:2 Editorial Stage (zero head clipping on any screen!) */}
         <div className="flex flex-col items-center gap-3 w-full">
           <div
             ref={stageRef}
             onClick={() => setActiveLayerId(null)}
-            className="relative w-full max-w-[340px] aspect-[1/2] max-h-[70dvh] rounded-[28px] overflow-hidden border border-[#C5A059]/45 shadow-lg bg-[#F3EDE3] select-none touch-none"
+            onDragOver={handleStageDragOver}
+            onDragLeave={() => setIsDragOverStage(false)}
+            onDrop={handleStageDrop}
+            className={`relative aspect-[1/2] h-[min(68dvh,640px)] w-auto max-w-full mx-auto rounded-[28px] overflow-hidden border shadow-lg bg-[#F3EDE3] select-none touch-none transition-all ${
+              isDragOverStage
+                ? 'border-[#B84A34] ring-4 ring-[#B84A34]/30 scale-[1.01]'
+                : 'border-[#C5A059]/50'
+            }`}
             style={{
               backgroundImage: `url("${STUDIO_STAGE_BG_URL}")`,
               backgroundSize: 'cover',
               backgroundPosition: 'center',
             }}
           >
-            {/* Active 2D Transparent Base Model (Preset or Custom Full-Body) */}
+            {/* Active 2D Transparent Base Model — object-contain preserves full head-to-toe framing */}
             {resolvedBaseModelUrl && (
               <img
                 src={resolvedBaseModelUrl}
                 alt={activeModel.label}
                 draggable={false}
-                className={`absolute inset-0 w-full h-full pointer-events-none select-none ${
-                  avatarConfig.mode === 'custom_fullbody'
-                    ? 'object-contain p-2'
-                    : 'object-cover'
+                className={`absolute inset-0 w-full h-full object-contain pointer-events-none select-none ${
+                  avatarConfig.mode === 'custom_fullbody' ? 'p-3' : ''
                 }`}
                 style={{ zIndex: 5 }}
               />
@@ -494,7 +602,8 @@ export const OutfitBuilder: React.FC<Props> = ({
                   height: `${activeModel.headAnchor.heightPct * ft.scale}%`,
                   transform: `translate(-50%, -50%) rotate(${ft.rotation}deg)`,
                   maskImage: 'radial-gradient(ellipse at center, black 62%, transparent 96%)',
-                  WebkitMaskImage: 'radial-gradient(ellipse at center, black 62%, transparent 96%)',
+                  WebkitMaskImage:
+                    'radial-gradient(ellipse at center, black 62%, transparent 96%)',
                 }}
               >
                 <img
@@ -512,7 +621,7 @@ export const OutfitBuilder: React.FC<Props> = ({
               </div>
             )}
 
-            {/* First-Visit Subtle Dashed Body-Zone Hints */}
+            {/* First-Visit Subtle Dashed Body-Zone Hints (Mapped to Active Model!) */}
             {showZoneHints && equippedItems.length === 0 && (
               <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 12 }}>
                 {(
@@ -523,11 +632,11 @@ export const OutfitBuilder: React.FC<Props> = ({
                     { key: 'accessories', label: t.zoneAccessories },
                   ] as Array<{ key: ClothingCategory; label: string }>
                 ).map(({ key, label }) => {
-                  const a = CATEGORY_ANCHORS[key];
+                  const a = activeModel.zones[key];
                   return (
                     <div
                       key={key}
-                      className="absolute rounded-2xl border border-dashed border-[#B84A34]/55 bg-[#FAF7F2]/25 flex items-center justify-center"
+                      className="absolute rounded-2xl border border-dashed border-[#B84A34]/55 bg-[#FAF7F2]/20 flex items-center justify-center"
                       style={{
                         top: `${a.topPct}%`,
                         left: `${a.leftPct}%`,
@@ -544,18 +653,32 @@ export const OutfitBuilder: React.FC<Props> = ({
               </div>
             )}
 
-            {/* Equipped Transparent Garment Layers (Draggable + Micro-Adjustable) */}
+            {/* Equipped Transparent Garment Layers (Mapped + Draggable + Corner Resizable) */}
             {equippedItems.map((item) => {
-              const anchor = CATEGORY_ANCHORS[item.category] || CATEGORY_ANCHORS.tops;
-              const p = placements[item.itemId] || { x: 0, y: 0, zIndex: anchor.zIndex, scale: 1 };
+              const anchor = getMappedAnchorForGarment(
+                avatarConfig.baseModelId,
+                item.category,
+                item.garmentCut
+              );
+              const p = placements[item.itemId] || {
+                x: 0,
+                y: 0,
+                zIndex: anchor.zIndex,
+                scale: 1,
+                scaleX: 1,
+                scaleY: 1,
+              };
               const isSelected = activeLayerId === item.itemId;
               const src =
                 resolvedGarmentUrls[item.itemId] || item.transparentPngUrl || item.imageUrl;
 
+              const effScaleX = (p.scaleX ?? 1) * p.scale;
+              const effScaleY = (p.scaleY ?? 1) * p.scale;
+
               return (
                 <div
                   key={item.itemId}
-                  onPointerDown={(e) => handleGarmentPointerDown(e, item.itemId)}
+                  onPointerDown={(e) => handleGarmentPointerDown(e, item.itemId, 'move')}
                   onPointerMove={handleGarmentPointerMove}
                   onPointerUp={handleGarmentPointerUp}
                   onPointerCancel={handleGarmentPointerUp}
@@ -563,10 +686,10 @@ export const OutfitBuilder: React.FC<Props> = ({
                     e.stopPropagation();
                     setActiveLayerId(item.itemId);
                   }}
-                  className={`absolute cursor-grab active:cursor-grabbing transition-shadow ${
+                  className={`absolute cursor-grab active:cursor-grabbing ${
                     isSelected
-                      ? 'ring-2 ring-[#B84A34] ring-offset-1 rounded-2xl bg-[#B84A34]/5'
-                      : 'hover:ring-1 hover:ring-[#C5A059]/70 rounded-2xl'
+                      ? 'ring-2 ring-[#B84A34] rounded-xl bg-[#B84A34]/5'
+                      : 'hover:ring-1 hover:ring-[#C5A059]/70 rounded-xl'
                   }`}
                   style={{
                     top: `${anchor.topPct + p.y}%`,
@@ -574,7 +697,7 @@ export const OutfitBuilder: React.FC<Props> = ({
                     width: `${anchor.widthPct}%`,
                     height: `${anchor.heightPct}%`,
                     zIndex: p.zIndex,
-                    transform: `scale(${p.scale})`,
+                    transform: `scale(${effScaleX}, ${effScaleY})`,
                     transformOrigin: 'center center',
                   }}
                 >
@@ -582,8 +705,19 @@ export const OutfitBuilder: React.FC<Props> = ({
                     src={src}
                     alt={item.name}
                     draggable={false}
-                    className="w-full h-full object-contain drop-shadow-md pointer-events-none select-none"
+                    className="w-full h-full object-contain drop-shadow-sm pointer-events-none select-none"
                   />
+
+                  {/* Interactive Bottom-Right Resize Handle */}
+                  {isSelected && (
+                    <div
+                      onPointerDown={(e) => handleGarmentPointerDown(e, item.itemId, 'resize')}
+                      title="Drag corner to resize"
+                      className="absolute -bottom-2 -right-2 w-6 h-6 rounded-full bg-[#B84A34] text-white border-2 border-white shadow-md flex items-center justify-center cursor-nwse-resize"
+                    >
+                      <Maximize2 className="w-3 h-3" />
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -596,9 +730,9 @@ export const OutfitBuilder: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Floating Micro-Adjustment Mini-Toolbar when an equipped garment is selected */}
+          {/* Precision Fitting Toolbar (D-Pad Nudge + Width/Scale + Layer Order + Snap Reset) */}
           {activeLayerItem && activeLayerPlacement && (
-            <div className="w-full max-w-[340px] p-3 rounded-2xl bg-white border border-[#C5A059]/60 shadow-md space-y-2 animate-in fade-in duration-150">
+            <div className="w-full max-w-[350px] p-3 rounded-2xl bg-white border border-[#C5A059]/60 shadow-md space-y-2.5 animate-in fade-in duration-150">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-bold text-[#3C2F2F] truncate flex items-center gap-1.5">
                   <Move className="w-3.5 h-3.5 text-[#B84A34] shrink-0" />
@@ -608,99 +742,203 @@ export const OutfitBuilder: React.FC<Props> = ({
                   {Math.round(activeLayerPlacement.scale * 100)}% • z:{activeLayerPlacement.zIndex}
                 </span>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateLayerPlacement(activeLayerItem.itemId, (c) => ({
-                      ...c,
-                      scale: Math.max(0.55, Math.round((c.scale - 0.08) * 100) / 100),
-                    }))
-                  }
-                  title="Scale down"
-                  className="px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] text-xs font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <ZoomOut className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateLayerPlacement(activeLayerItem.itemId, (c) => ({
-                      ...c,
-                      scale: Math.min(1.75, Math.round((c.scale + 0.08) * 100) / 100),
-                    }))
-                  }
-                  title="Scale up"
-                  className="px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] text-xs font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <ZoomIn className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateLayerPlacement(activeLayerItem.itemId, (c) => ({
-                      ...c,
-                      zIndex: Math.min(58, c.zIndex + 5),
-                    }))
-                  }
-                  title={t.bringForward}
-                  className="px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <ArrowUp className="w-3 h-3" />
-                  <span>{t.bringForward}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateLayerPlacement(activeLayerItem.itemId, (c) => ({
-                      ...c,
-                      zIndex: Math.max(9, c.zIndex - 5),
-                    }))
-                  }
-                  title={t.tuckBehind}
-                  className="px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <ArrowDown className="w-3 h-3" />
-                  <span>{t.tuckBehind}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const anchor = CATEGORY_ANCHORS[activeLayerItem.category] || CATEGORY_ANCHORS.tops;
-                    updateLayerPlacement(activeLayerItem.itemId, () => ({
-                      x: 0,
-                      y: 0,
-                      zIndex: anchor.zIndex,
-                      scale: 1,
-                    }));
-                  }}
-                  title={t.resetPosition}
-                  className="p-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => toggleEquipItem(activeLayerItem)}
-                  title={t.removePiece}
-                  className="p-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                {/* Precision Nudge D-Pad */}
+                <div className="inline-flex items-center gap-0.5 bg-[#FAF7F2] p-0.5 rounded-xl border border-[#D8CFC4]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLayerPlacement(activeLayerItem.itemId, (c) => ({
+                        ...c,
+                        x: Math.round((c.x - 1) * 10) / 10,
+                      }))
+                    }
+                    title="Nudge left"
+                    className="p-1.5 rounded-lg hover:bg-white text-[#3C2F2F] cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLayerPlacement(activeLayerItem.itemId, (c) => ({
+                        ...c,
+                        y: Math.round((c.y - 1) * 10) / 10,
+                      }))
+                    }
+                    title="Nudge up"
+                    className="p-1.5 rounded-lg hover:bg-white text-[#3C2F2F] cursor-pointer"
+                  >
+                    <ArrowUp className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLayerPlacement(activeLayerItem.itemId, (c) => ({
+                        ...c,
+                        y: Math.round((c.y + 1) * 10) / 10,
+                      }))
+                    }
+                    title="Nudge down"
+                    className="p-1.5 rounded-lg hover:bg-white text-[#3C2F2F] cursor-pointer"
+                  >
+                    <ArrowDown className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLayerPlacement(activeLayerItem.itemId, (c) => ({
+                        ...c,
+                        x: Math.round((c.x + 1) * 10) / 10,
+                      }))
+                    }
+                    title="Nudge right"
+                    className="p-1.5 rounded-lg hover:bg-white text-[#3C2F2F] cursor-pointer"
+                  >
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Scale - / + */}
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLayerPlacement(activeLayerItem.itemId, (c) => ({
+                        ...c,
+                        scale: Math.max(0.45, Math.round((c.scale - 0.06) * 100) / 100),
+                      }))
+                    }
+                    title="Scale down"
+                    className="p-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] cursor-pointer"
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLayerPlacement(activeLayerItem.itemId, (c) => ({
+                        ...c,
+                        scale: Math.min(2.0, Math.round((c.scale + 0.06) * 100) / 100),
+                      }))
+                    }
+                    title="Scale up"
+                    className="p-1.5 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] cursor-pointer"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Width Fit W- / W+ */}
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLayerPlacement(activeLayerItem.itemId, (c) => ({
+                        ...c,
+                        scaleX: Math.max(0.65, Math.round(((c.scaleX ?? 1) - 0.06) * 100) / 100),
+                      }))
+                    }
+                    title="Narrower fit"
+                    className="px-2 py-1 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] text-[10px] font-bold cursor-pointer"
+                  >
+                    W-
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLayerPlacement(activeLayerItem.itemId, (c) => ({
+                        ...c,
+                        scaleX: Math.min(1.5, Math.round(((c.scaleX ?? 1) + 0.06) * 100) / 100),
+                      }))
+                    }
+                    title="Wider fit"
+                    className="px-2 py-1 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] text-[10px] font-bold cursor-pointer"
+                  >
+                    W+
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-[#EAE2D8]">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLayerPlacement(activeLayerItem.itemId, (c) => ({
+                        ...c,
+                        zIndex: Math.min(58, c.zIndex + 5),
+                      }))
+                    }
+                    className="px-2.5 py-1 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <ArrowUp className="w-3 h-3" />
+                    <span>{t.bringForward}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLayerPlacement(activeLayerItem.itemId, (c) => ({
+                        ...c,
+                        zIndex: Math.max(9, c.zIndex - 5),
+                      }))
+                    }
+                    className="px-2.5 py-1 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <ArrowDown className="w-3 h-3" />
+                    <span>{t.tuckBehind}</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const anchor = getMappedAnchorForGarment(
+                        avatarConfig.baseModelId,
+                        activeLayerItem.category,
+                        activeLayerItem.garmentCut
+                      );
+                      updateLayerPlacement(activeLayerItem.itemId, () => ({
+                        x: 0,
+                        y: 0,
+                        zIndex: anchor.zIndex,
+                        scale: 1,
+                        scaleX: 1,
+                        scaleY: 1,
+                      }));
+                    }}
+                    title={t.resetPosition}
+                    className="px-2 py-1 rounded-xl bg-[#FAF7F2] border border-[#D8CFC4] text-[#3C2F2F] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Snap</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleEquipItem(activeLayerItem)}
+                    title={t.removePiece}
+                    className="p-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
           )}
         </div>
 
-        {/* RIGHT: '90s Clueless Digital Wardrobe Rail */}
+        {/* RIGHT: '90s Clueless Digital Wardrobe Rail (Click OR Drag-and-Drop onto Stage!) */}
         <div className="min-w-0 p-4 sm:p-5 rounded-3xl bg-white border border-[#D8CFC4] shadow-xs space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-serif font-bold text-lg text-[#3C2F2F]">{t.wardrobeRailTitle}</h3>
-              <p className="text-xs text-[#6B5E58]">{t.selectFromCloset}</p>
+              <p className="text-xs text-[#6B5E58]">
+                Click or drag pieces onto your model to map & layer your outfit:
+              </p>
             </div>
 
-            {/* Non-destructive "Try Starter Pieces" toggle */}
             <button
               type="button"
               onClick={() => setUseStarterPieces((v) => !v)}
@@ -763,6 +1001,8 @@ export const OutfitBuilder: React.FC<Props> = ({
                   <button
                     key={item.itemId}
                     type="button"
+                    draggable
+                    onDragStart={(e) => handleRailDragStart(e, item.itemId)}
                     onClick={() => toggleEquipItem(item)}
                     className={`group p-2.5 rounded-2xl border text-left transition cursor-pointer flex flex-col ${
                       isEquipped
@@ -770,11 +1010,11 @@ export const OutfitBuilder: React.FC<Props> = ({
                         : 'border-[#E6DDD0] bg-[#FAF7F2] hover:border-[#C5A059]'
                     }`}
                   >
-                    <div className="relative w-full aspect-[4/5] rounded-xl bg-white overflow-hidden flex items-center justify-center p-2 mb-2 border border-[#EAE2D8]">
+                    <div className="relative w-full aspect-[4/5] rounded-xl bg-[#F3EDE3]/60 overflow-hidden flex items-center justify-center p-2 mb-2 border border-[#EAE2D8]">
                       <img
                         src={thumbSrc}
                         alt={item.name}
-                        className="w-full h-full object-contain group-hover:scale-105 transition duration-200"
+                        className="w-full h-full object-contain group-hover:scale-105 transition duration-200 drop-shadow-xs"
                       />
                       {isEquipped && (
                         <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#B84A34] text-white flex items-center justify-center shadow-xs">
@@ -800,8 +1040,7 @@ export const OutfitBuilder: React.FC<Props> = ({
           {/* Equipped Summary Footer */}
           <div className="pt-3 border-t border-[#EAE2D8] flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B5E58]">
             <span>
-              <strong className="text-[#3C2F2F]">{equippedItems.length}</strong>{' '}
-              {t.piecesEquipped}
+              <strong className="text-[#3C2F2F]">{equippedItems.length}</strong> {t.piecesEquipped}
             </span>
             <span>{t.dragToNudgeHint}</span>
           </div>
@@ -818,7 +1057,7 @@ export const OutfitBuilder: React.FC<Props> = ({
         onSave={onUpdateAvatarConfig}
       />
 
-      {/* Save & Schedule Outfit Modal (with Today / Tomorrow / Mini Month Grid) */}
+      {/* Save & Schedule Outfit Modal */}
       {isSaveModalOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-sm safe-modal overflow-y-auto">
           <div className="w-full max-w-lg bg-[#FAF7F2] rounded-3xl shadow-2xl border border-[#C5A059]/40 overflow-hidden my-auto max-h-[92dvh] flex flex-col">
@@ -848,6 +1087,7 @@ export const OutfitBuilder: React.FC<Props> = ({
                   <input
                     type="text"
                     required
+                    maxLength={120}
                     value={outfitName}
                     onChange={(e) => setOutfitName(e.target.value)}
                     placeholder={t.outfitNamePlaceholder}
@@ -860,6 +1100,7 @@ export const OutfitBuilder: React.FC<Props> = ({
                   </label>
                   <input
                     type="text"
+                    maxLength={80}
                     value={moodTarget}
                     onChange={(e) => setMoodTarget(e.target.value)}
                     placeholder={t.moodTargetPlaceholder}
@@ -868,7 +1109,6 @@ export const OutfitBuilder: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Public Lookbook Toggle */}
               <button
                 type="button"
                 onClick={() => setIsPublicLookbook((v) => !v)}
@@ -898,7 +1138,7 @@ export const OutfitBuilder: React.FC<Props> = ({
                 </span>
               </button>
 
-              {/* Schedule Date(s): Quick Pills + Interactive Mini Month Grid */}
+              {/* Schedule Date(s) */}
               <div className="p-4 rounded-2xl bg-white border border-[#D8CFC4] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-[#3C2F2F] flex items-center gap-1.5">
@@ -931,7 +1171,6 @@ export const OutfitBuilder: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {/* Mini Month Picker */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs font-bold text-[#3C2F2F]">
                     <button
