@@ -5,50 +5,136 @@
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     --font-serif: 'Playfair Display', Georgia, serif;
 
-    /* MEFE Brand & WCAG 2.2 AA Color System */
-    --mefe-cream: #FAF7F2;
+    /* MEFE Warm Cream Light Theme (WCAG 2.2 AA) */
+    --mefe-bg: #FAF7F2;
+    --mefe-card: #FFFFFF;
     --mefe-surface: #F3EDE3;
-    --mefe-border: #E6DDD0;
-    --mefe-cocoa: #3C2F2F;
-    --mefe-gold: #C5A059;
+    --mefe-border: #EAE2D8;
+    --mefe-input-border: #D8CFC4;
+    --mefe-input-bg: #FDFBF8;
+    --mefe-text: #3C2F2F;
+    --mefe-text-muted: #6B5E58;
+    --mefe-gold: #A67F38;
+    --mefe-gold-soft: #C5A059;
     --mefe-terracotta: #E2725B;
-    --mefe-terracotta-aa: #B84A34;
-    --mefe-terracotta-aa-hover: #9C3C29;
+    --mefe-primary: #B84A34;
+    --mefe-primary-hover: #9C3C29;
+  }
+
+  /* MEFE Espresso Dark Mode Theme */
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --mefe-bg: #1B1615;
+    --mefe-card: #26201E;
+    --mefe-surface: #312926;
+    --mefe-border: #433733;
+    --mefe-input-border: #594A44;
+    --mefe-input-bg: #201A18;
+    --mefe-text: #F7F2EB;
+    --mefe-text-muted: #C6B9B1;
+    --mefe-gold: #D4B06A;
+    --mefe-gold-soft: #C5A059;
+    --mefe-terracotta: #EA8570;
+    --mefe-primary: #C85740;
+    --mefe-primary-hover: #D86750;
   }
 
   html {
-    background-color: var(--mefe-cream);
-    color: var(--mefe-cocoa);
+    background-color: var(--mefe-bg);
+    color: var(--mefe-text);
     height: 100%;
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: var(--mefe-cream);
-    color: var(--mefe-cocoa);
+    background-color: var(--mefe-bg);
+    color: var(--mefe-text);
     min-height: 100dvh;
     overflow-x: hidden;
     -webkit-overflow-scrolling: touch;
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
+    transition: background-color 0.2s ease, color 0.2s ease;
   }
 
-  /* Enforce >= 16px on form controls to prevent iOS Safari zoom */
-  input, select, textarea {
+  /* Enforce >= 16px on form controls to prevent iOS Safari zoom + crisp visible borders */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
     font-size: 16px;
+    border-color: var(--mefe-input-border);
+    background-color: var(--mefe-input-bg);
+    color: var(--mefe-text);
   }
 
-  /* Accessible minimum tap targets */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+  select:focus,
+  textarea:focus {
+    outline: 2px solid var(--mefe-text);
+    outline-offset: 0px;
+    border-color: var(--mefe-text);
+  }
+
   button, a[role="button"] {
     touch-action: manipulation;
   }
+}
+
+/* Dark-mode utility overrides for elevated surfaces & form controls */
+:root[data-theme="dark"] .bg-white,
+:root[data-theme="dark"] .bg-white\/95,
+:root[data-theme="dark"] .bg-white\/90,
+:root[data-theme="dark"] .bg-white\/80 {
+  background-color: var(--mefe-card) !important;
+}
+:root[data-theme="dark"] header,
+:root[data-theme="dark"] .bg-\[\#FAF7F2\],
+:root[data-theme="dark"] .bg-\[\#FAF7F2\]\/95,
+:root[data-theme="dark"] .bg-\[\#FAF7F2\]\/92,
+:root[data-theme="dark"] .bg-\[\#FDFBF7\],
+:root[data-theme="dark"] .bg-\[\#FDFBF8\] {
+  background-color: var(--mefe-bg) !important;
+}
+:root[data-theme="dark"] .bg-\[\#F3EDE3\],
+:root[data-theme="dark"] .bg-\[\#F7F3EE\],
+:root[data-theme="dark"] .hover\:bg-\[\#F3EDE3\]:hover,
+:root[data-theme="dark"] .hover\:bg-\[\#FAF7F2\]:hover {
+  background-color: var(--mefe-surface) !important;
+}
+:root[data-theme="dark"] .border-\[\#EAE2D8\],
+:root[data-theme="dark"] .border-\[\#E6DDD0\],
+:root[data-theme="dark"] .border-\[\#D8CFC4\],
+:root[data-theme="dark"] .border-\[\#D9CFC4\] {
+  border-color: var(--mefe-border) !important;
+}
+:root[data-theme="dark"] .text-\[\#3C2F2F\] {
+  color: var(--mefe-text) !important;
+}
+:root[data-theme="dark"] .text-\[\#4A3E3E\],
+:root[data-theme="dark"] .text-\[\#5C4D4D\],
+:root[data-theme="dark"] .text-\[\#6B5E58\],
+:root[data-theme="dark"] .text-\[\#6E5E5E\],
+:root[data-theme="dark"] .text-\[\#7A6A6A\],
+:root[data-theme="dark"] .text-\[\#8C7C7C\] {
+  color: var(--mefe-text-muted) !important;
+}
+:root[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+:root[data-theme="dark"] select,
+:root[data-theme="dark"] textarea {
+  background-color: var(--mefe-input-bg) !important;
+  color: var(--mefe-text) !important;
+  border-color: var(--mefe-input-border) !important;
+}
+:root[data-theme="dark"] select option {
+  background-color: var(--mefe-card);
+  color: var(--mefe-text);
 }
 
 .font-serif {
   font-family: var(--font-serif);
 }
 
-/* Safe-area helpers for Dynamic Island & Android 16 edge-to-edge */
+/* Safe-area helpers */
 .safe-pt {
   padding-top: max(env(safe-area-inset-top), 0px);
 }
@@ -62,20 +148,18 @@
   padding-right: max(env(safe-area-inset-right), 0.75rem);
 }
 
-/* Custom styled range slider for mood input */
+/* Range slider */
 input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
   background: transparent;
   cursor: pointer;
 }
-
 input[type="range"]::-webkit-slider-runnable-track {
   background: linear-gradient(90deg, #C5A059 0%, #E2725B 45%, #B84A34 75%, #3C2F2F 100%);
   height: 10px;
   border-radius: 9999px;
 }
-
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
@@ -88,12 +172,10 @@ input[type="range"]::-webkit-slider-thumb {
   box-shadow: 0 2px 6px rgba(60, 47, 47, 0.28);
   transition: transform 0.15s ease-in-out;
 }
-
 input[type="range"]::-webkit-slider-thumb:hover {
   transform: scale(1.15);
 }
 
-/* Hide scrollbar for clean horizontal ribbons */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -102,7 +184,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
   scrollbar-width: none;
 }
 
-/* Foldable & Dual-Screen CSS Viewport Segments API */
+/* Foldable & Dual-Screen Viewport Segments */
 @media (horizontal-viewport-segments: 2) {
   .fold-split-container {
     display: grid;
@@ -110,7 +192,6 @@ input[type="range"]::-webkit-slider-thumb:hover {
     column-gap: calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0));
   }
 }
-
 @media (vertical-viewport-segments: 2) {
   .fold-flex-studio {
     display: grid;
@@ -120,7 +201,6 @@ input[type="range"]::-webkit-slider-thumb:hover {
   }
 }
 
-/* 3D Closet Doors perspective helpers */
 .closet-perspective {
   perspective: 1400px;
 }
@@ -133,18 +213,24 @@ input[type="range"]::-webkit-slider-thumb:hover {
   transform-style: preserve-3d;
 }
 
-/* Compact mobile (<360px Z Fold cover screen) hide bottom-nav text labels */
 @media (max-width: 359px) {
   .nav-label-responsive {
     display: none;
   }
 }
 
-/* Reduced motion support */
+/* Reduced motion (OS preference OR user setting) */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+:root[data-reduced-motion="true"] *,
+:root[data-reduced-motion="true"] *::before,
+:root[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
 }

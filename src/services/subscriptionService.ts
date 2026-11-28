@@ -23,8 +23,8 @@ export const MEFE_PLANS: OfferingPlan[] = [
     priceLabel: '$7.99 / mo',
     billingCycle: 'monthly',
     features: [
-      'Unlimited AI Try-On Avatar Renders',
-      'Weekly Deep Mood-to-Wardrobe Insights',
+      'Unlimited Outfit Studio Looks & Public Lookbooks',
+      'Full Cost-Per-Wear & Mood Telemetry Breakdowns',
       'Unlimited Cloud Closet Backup across devices',
     ],
   },
@@ -35,8 +35,8 @@ export const MEFE_PLANS: OfferingPlan[] = [
     billingCycle: 'annual',
     features: [
       'Everything in Monthly — save 37%',
-      'Priority AI Auto-Tagging & Visual Similar Search',
-      'Early access to seasonal Capsule Intelligence',
+      'Unlimited High-Res Garment Cutouts & Calendar Planning',
+      'Early access to seasonal Capsule Collections',
     ],
   },
 ];

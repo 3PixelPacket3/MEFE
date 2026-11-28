@@ -3,8 +3,8 @@ export type Language = 'en' | 'fr' | 'es';
 export const translations = {
   en: {
     appTitle: 'MEFE',
-    tagline: 'Wardrobe Data & Mood Intelligence',
-    searchPlaceholder: 'Search closet, styles, moods...',
+    tagline: 'Pick the Feeling First',
+    searchPlaceholder: 'Search @people, posts, closet, outfits...',
     navHome: 'Feed',
     navCloset: 'Closet',
     navOutfits: 'Outfits',
@@ -12,7 +12,7 @@ export const translations = {
     navMenu: 'Menu',
     navInsights: 'Data & Insights',
     navAdmin: 'Admin Console',
-    
+
     // Closet
     addNewItem: 'Add New Item',
     filterAll: 'All Items',
@@ -29,24 +29,24 @@ export const translations = {
     vibe: 'Emotional vibe',
     shopSimilar: 'Shop Similar',
     noItemsFound: 'No closet items match your filter.',
-    
+
     // Outfits & Calendar
-    tabBuilder: 'Outfit Canvas',
+    tabBuilder: 'Outfit Studio',
     tabCalendar: 'Calendar Plan',
-    saveOutfit: 'Save Outfit Ensemble',
+    saveOutfit: 'Save Outfit',
     outfitName: 'Outfit Name',
-    outfitNamePlaceholder: 'e.g., Executive Power Thursday',
+    outfitNamePlaceholder: 'e.g., Warm Autumn Layers',
     moodTarget: 'Target Mood / Vibe',
-    moodTargetPlaceholder: 'e.g., Confident & Bold',
+    moodTargetPlaceholder: 'e.g., Confident & Grounded',
     scheduleDate: 'Schedule on Date',
-    selectFromCloset: 'Tap pieces below to add to canvas:',
-    clearCanvas: 'Clear Canvas',
-    emptyCanvas: 'Your canvas is empty. Tap clothing items below to assemble your look!',
+    selectFromCloset: 'Tap pieces below to add to your look:',
+    clearCanvas: 'Clear',
+    emptyCanvas: 'Your studio is empty. Tap clothing items below to assemble your look.',
     noOutfitsScheduled: 'No outfits scheduled for this date.',
-    
+
     // Journal
     journalTitle: 'Daily Mood & Style Check-In',
-    journalSubtitle: 'Discover how what you wear shapes how you conquer the day.',
+    journalSubtitle: 'Discover how what you wear shapes how you feel throughout the day.',
     moodRating: 'Rate Your Mood Today (1 - 10)',
     moodLow: 'Low / Drained',
     moodMid: 'Neutral / Balanced',
@@ -57,36 +57,31 @@ export const translations = {
     selectOutfitTitle: 'Choose what you wore today',
     howAreYouFeeling: 'How are you feeling right now?',
     journalNotes: 'Reflective Journal Entry',
-    journalNotesPlaceholder: 'Write about your day, compliments received, or meetings attended in this look...',
-    submitJournal: 'Save Check-In & Analyze Sentiment',
+    journalNotesPlaceholder: 'Write about your day, how your outfit felt, or moments that stood out...',
+    submitJournal: 'Save Check-In',
     recentEntries: 'Recent Mood Entries',
-    sentiment: 'AI Sentiment',
-    noJournalEntries: 'No mood journal entries logged yet. Record your first check-in above!',
-    
+    noJournalEntries: 'No mood journal entries logged yet. Record your first check-in above.',
+
     // Insights
-    insightsTitle: 'Wardrobe Data & Telemetry',
-    insightsSubtitle: 'Empirical wear metrics, mood correlations, and mindful style pattern synthesis.',
-    heroPowerColor: 'Your Statistical Power Color',
+    insightsTitle: 'Wardrobe Data & Insights',
+    insightsSubtitle: 'Real wear counts, cost-per-wear, and deterministic mood patterns computed from your logs.',
+    heroPowerColor: 'Your Top Mood Color',
     heroTopOutfit: 'Top Mood-Boosting Outfit',
-    aiNarrativeTitle: 'MEFE Wardrobe Analysis',
-    actionableTipTitle: 'Empowerment Prescription',
     chartTitle: 'Average Mood Score by Clothing Category',
     chartXAxis: 'Category',
     chartYAxis: 'Mean Mood (1-10)',
-    refreshAnalysis: 'Generate Fresh AI Synthesis',
-    analyzingText: 'Synthesizing fashion telemetry...',
-    
+
     // Social Feed
     socialTitle: 'Style Community & Inspiration',
     shareLook: 'Post Look',
     like: 'Like',
     comment: 'Comment',
     comments: 'Comments',
-    writeComment: 'Add a chic comment...',
+    writeComment: 'Add a comment...',
     postComment: 'Send',
     taggedItems: 'tagged closet items',
     viewTagged: 'View Pieces',
-    
+
     // Admin
     adminTitle: 'Administration & Moderation Console',
     tabUsers: 'User Management',
@@ -101,17 +96,15 @@ export const translations = {
     storeName: 'Store Name',
     affiliateToken: 'Affiliate ID',
     searchTemplate: 'Search URL Template',
-    generateSingleLinePopup: 'Generate 1-Line Retailer Popup Code',
-    copyCode: 'Copy Embed Code',
     copied: 'Copied!',
-    
+
     // Common
     close: 'Close',
     cancel: 'Cancel',
     save: 'Save',
     delete: 'Delete',
     loading: 'Loading...',
-    offlineBadge: 'Offline Mode: Cached data active',
+    offlineBadge: 'Offline Mode',
     pwaInstall: 'Install App',
     iosInstallTitle: 'Install MEFE on iOS',
     iosInstallStep1: '1. Tap the Share button in Safari toolbar.',
@@ -119,8 +112,8 @@ export const translations = {
   },
   fr: {
     appTitle: 'MEFE',
-    tagline: 'Données Garde-robe & Humeur',
-    searchPlaceholder: 'Rechercher dressing, styles, humeurs...',
+    tagline: 'Choisissez l’émotion d’abord',
+    searchPlaceholder: 'Rechercher @membres, publications, dressing...',
     navHome: 'Fil',
     navCloset: 'Dressing',
     navOutfits: 'Tenues',
@@ -128,7 +121,7 @@ export const translations = {
     navMenu: 'Menu',
     navInsights: 'Données & Analyses',
     navAdmin: 'Console Admin',
-    
+
     // Closet
     addNewItem: 'Ajouter une pièce',
     filterAll: 'Tous les articles',
@@ -145,24 +138,24 @@ export const translations = {
     vibe: 'Ambiance émotionnelle',
     shopSimilar: 'Trouver similaire',
     noItemsFound: 'Aucune pièce ne correspond à votre filtre.',
-    
+
     // Outfits & Calendar
-    tabBuilder: 'Atelier de Création',
+    tabBuilder: 'Atelier Tenues',
     tabCalendar: 'Calendrier Style',
     saveOutfit: 'Enregistrer la tenue',
     outfitName: 'Nom de la tenue',
-    outfitNamePlaceholder: 'ex: Pouvoir Exécutif du Jeudi',
+    outfitNamePlaceholder: 'ex: Superposition d’Automne',
     moodTarget: 'Humeur visée / Vibe',
-    moodTargetPlaceholder: 'ex: Confiant & Audacieux',
+    moodTargetPlaceholder: 'ex: Confiant & Ancré',
     scheduleDate: 'Planifier sur date',
     selectFromCloset: 'Touchez les pièces ci-dessous pour assembler :',
-    clearCanvas: 'Effacer l’atelier',
-    emptyCanvas: 'Votre atelier est vide. Touchez les vêtements ci-dessous pour créer votre look !',
+    clearCanvas: 'Effacer',
+    emptyCanvas: 'Votre atelier est vide. Touchez les vêtements ci-dessous pour créer votre look.',
     noOutfitsScheduled: 'Aucune tenue planifiée pour cette date.',
-    
+
     // Journal
     journalTitle: 'Bilan Quotidien Humeur & Style',
-    journalSubtitle: 'Découvrez comment votre tenue influence votre confiance et votre journée.',
+    journalSubtitle: 'Découvrez comment votre tenue accompagne votre journée.',
     moodRating: 'Évaluez votre humeur du jour (1 à 10)',
     moodLow: 'Bas / Épuisé',
     moodMid: 'Neutre / Équilibré',
@@ -173,36 +166,31 @@ export const translations = {
     selectOutfitTitle: 'Choisissez ce que vous avez porté',
     howAreYouFeeling: 'Comment vous sentez-vous maintenant ?',
     journalNotes: 'Réflexions dans le journal',
-    journalNotesPlaceholder: 'Parlez de votre journée, des compliments reçus, ou des défis relevés...',
-    submitJournal: 'Enregistrer & Analyser le Sentiment',
+    journalNotesPlaceholder: 'Parlez de votre journée, de vos ressentis ou des moments marquants...',
+    submitJournal: 'Enregistrer le bilan',
     recentEntries: 'Entrées Récentes',
-    sentiment: 'Sentiment IA',
-    noJournalEntries: 'Aucune entrée enregistrée. Commencez votre premier bilan ci-dessus !',
-    
+    noJournalEntries: 'Aucune entrée enregistrée. Commencez votre premier bilan ci-dessus.',
+
     // Insights
-    insightsTitle: 'Données de Style & Télémétrie',
-    insightsSubtitle: 'Métriques empiriques d’utilisation, corrélations d’humeur et synthèse de motifs.',
-    heroPowerColor: 'Votre Couleur de Pouvoir',
+    insightsTitle: 'Données de Style & Analyses',
+    insightsSubtitle: 'Métriques réelles de port, coût par port et tendances calculées depuis votre journal.',
+    heroPowerColor: 'Votre Couleur d’Énergie',
     heroTopOutfit: 'Tenue Boost de Confiance',
-    aiNarrativeTitle: 'Analyse de MEFE',
-    actionableTipTitle: 'Conseil d’Action Stylistique',
-    chartTitle: 'Score Moyen d’Humeur par Catégorie de Vêtement',
+    chartTitle: 'Score Moyen d’Humeur par Catégorie',
     chartXAxis: 'Catégorie',
     chartYAxis: 'Humeur Moyenne (1-10)',
-    refreshAnalysis: 'Régénérer l’analyse IA',
-    analyzingText: 'Synthèse des données stylistiques...',
-    
+
     // Social Feed
     socialTitle: 'Communauté & Inspirations',
     shareLook: 'Publier le look',
     like: 'J’aime',
     comment: 'Commenter',
     comments: 'Commentaires',
-    writeComment: 'Ajouter un mot chic...',
+    writeComment: 'Ajouter un commentaire...',
     postComment: 'Envoyer',
     taggedItems: 'pièces identifiées',
     viewTagged: 'Voir les pièces',
-    
+
     // Admin
     adminTitle: 'Console d’Administration & Modération',
     tabUsers: 'Gestion Utilisateurs',
@@ -217,17 +205,15 @@ export const translations = {
     storeName: 'Nom de la boutique',
     affiliateToken: 'Identifiant Affilié',
     searchTemplate: 'Modèle URL de recherche',
-    generateSingleLinePopup: 'Générer code Popup 1-Ligne',
-    copyCode: 'Copier le code',
     copied: 'Copié !',
-    
+
     // Common
     close: 'Fermer',
     cancel: 'Annuler',
     save: 'Enregistrer',
     delete: 'Supprimer',
     loading: 'Chargement...',
-    offlineBadge: 'Mode Hors-ligne : Données en cache',
+    offlineBadge: 'Mode Hors-ligne',
     pwaInstall: 'Installer l’application',
     iosInstallTitle: 'Installer MEFE sur iOS',
     iosInstallStep1: '1. Appuyez sur Partager dans Safari.',
@@ -235,8 +221,8 @@ export const translations = {
   },
   es: {
     appTitle: 'MEFE',
-    tagline: 'Datos de Armario y Estado de Ánimo',
-    searchPlaceholder: 'Buscar armario, estilos, estados de ánimo...',
+    tagline: 'Elige la emoción primero',
+    searchPlaceholder: 'Buscar @personas, publicaciones, armario...',
     navHome: 'Muro',
     navCloset: 'Armario',
     navOutfits: 'Conjuntos',
@@ -244,7 +230,7 @@ export const translations = {
     navMenu: 'Menú',
     navInsights: 'Datos y Análisis',
     navAdmin: 'Consola Admin',
-    
+
     // Closet
     addNewItem: 'Añadir Prenda',
     filterAll: 'Todas las Prendas',
@@ -261,24 +247,24 @@ export const translations = {
     vibe: 'Vibra emocional',
     shopSimilar: 'Buscar Similar',
     noItemsFound: 'Ninguna prenda coincide con tu filtro.',
-    
+
     // Outfits & Calendar
-    tabBuilder: 'Taller de Estilo',
+    tabBuilder: 'Taller de Conjuntos',
     tabCalendar: 'Plan de Calendario',
     saveOutfit: 'Guardar Conjunto',
     outfitName: 'Nombre del Conjunto',
-    outfitNamePlaceholder: 'ej: Jueves de Poder Ejecutivo',
+    outfitNamePlaceholder: 'ej: Capas de Otoño',
     moodTarget: 'Objetivo Emocional / Vibra',
-    moodTargetPlaceholder: 'ej: Seguro y Audaz',
+    moodTargetPlaceholder: 'ej: Seguro y Sereno',
     scheduleDate: 'Programar en Fecha',
-    selectFromCloset: 'Toca las prendas abajo para añadir al lienzo:',
-    clearCanvas: 'Limpiar Lienzo',
-    emptyCanvas: 'Tu lienzo está vacío. ¡Toca prendas abajo para armar tu conjunto!',
+    selectFromCloset: 'Toca las prendas abajo para armar tu conjunto:',
+    clearCanvas: 'Limpiar',
+    emptyCanvas: 'Tu taller está vacío. Toca prendas abajo para armar tu look.',
     noOutfitsScheduled: 'No hay conjuntos programados para esta fecha.',
-    
+
     // Journal
     journalTitle: 'Registro Diario de Ánimo y Estilo',
-    journalSubtitle: 'Descubre cómo tu ropa moldea tu confianza y bienestar diario.',
+    journalSubtitle: 'Descubre cómo lo que vistes acompaña tu bienestar diario.',
     moodRating: 'Califica tu estado de ánimo hoy (1 a 10)',
     moodLow: 'Bajo / Agotado',
     moodMid: 'Neutral / Equilibrado',
@@ -289,36 +275,31 @@ export const translations = {
     selectOutfitTitle: 'Elige lo que llevaste hoy',
     howAreYouFeeling: '¿Cómo te sientes ahora mismo?',
     journalNotes: 'Notas del Diario',
-    journalNotesPlaceholder: 'Escribe sobre tu día, cumplidos recibidos o retos enfrentados...',
-    submitJournal: 'Guardar y Analizar Sentimiento',
+    journalNotesPlaceholder: 'Escribe sobre tu día, cómo te sentiste o momentos destacados...',
+    submitJournal: 'Guardar Registro',
     recentEntries: 'Registros Recientes',
-    sentiment: 'Sentimiento IA',
-    noJournalEntries: 'No hay registros aún. ¡Anota tu primer día arriba!',
-    
+    noJournalEntries: 'No hay registros aún. Anota tu primer día arriba.',
+
     // Insights
-    insightsTitle: 'Datos de Estilo y Telemetría',
-    insightsSubtitle: 'Métricas empíricas de uso, correlaciones de estado de ánimo y síntesis de patrones.',
-    heroPowerColor: 'Tu Color de Poder Estadístico',
+    insightsTitle: 'Datos de Armario y Análisis',
+    insightsSubtitle: 'Conteo real de usos, costo por uso y patrones de ánimo calculados desde tu diario.',
+    heroPowerColor: 'Tu Color de Mayor Ánimo',
     heroTopOutfit: 'Conjunto con Mayor Impulso',
-    aiNarrativeTitle: 'Análisis de MEFE',
-    actionableTipTitle: 'Recomendación de Empoderamiento',
     chartTitle: 'Puntuación Media de Ánimo por Categoría',
     chartXAxis: 'Categoría',
     chartYAxis: 'Ánimo Medio (1-10)',
-    refreshAnalysis: 'Generar Nueva Síntesis IA',
-    analyzingText: 'Sintetizando telemetría de moda...',
-    
+
     // Social Feed
     socialTitle: 'Comunidad de Estilo & Inspiración',
     shareLook: 'Publicar Look',
     like: 'Me gusta',
     comment: 'Comentar',
     comments: 'Comentarios',
-    writeComment: 'Escribe un comentario chic...',
+    writeComment: 'Escribe un comentario...',
     postComment: 'Publicar',
     taggedItems: 'prendas etiquetadas',
     viewTagged: 'Ver Prendas',
-    
+
     // Admin
     adminTitle: 'Consola de Administración y Moderación',
     tabUsers: 'Gestión de Usuarios',
@@ -333,17 +314,15 @@ export const translations = {
     storeName: 'Nombre de Tienda',
     affiliateToken: 'ID de Afiliado',
     searchTemplate: 'Plantilla URL de Búsqueda',
-    generateSingleLinePopup: 'Generar Código Popup en 1 Línea',
-    copyCode: 'Copiar Código',
     copied: '¡Copiado!',
-    
+
     // Common
     close: 'Cerrar',
     cancel: 'Cancelar',
     save: 'Guardar',
     delete: 'Eliminar',
     loading: 'Cargando...',
-    offlineBadge: 'Modo sin conexión: Datos en caché activos',
+    offlineBadge: 'Modo sin conexión',
     pwaInstall: 'Instalar Aplicación',
     iosInstallTitle: 'Instalar MEFE en iOS',
     iosInstallStep1: '1. Toca Compartir en la barra de Safari.',

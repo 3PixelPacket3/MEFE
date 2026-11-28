@@ -1,34 +1,33 @@
-# MEFE — Mindful Wardrobe, Avatar Studio & Style Intelligence
+# MEFE — Mindful Wardrobe, Outfit Studio & Social Style Journal
 
 > **“Pick the feeling first. Then dress for it.”**
 
 ![MEFE Monogram Logo](./public/mefe-logo.jpg)
 
-**MEFE** is a cloud-first, cross-device wardrobe curation, personalized Avatar Studio, visual outfit calendar, and daily mood journal application built for **Web (PWA)**, **Apple App Store (iOS via Capacitor)**, and **Google Play Store (Android via Capacitor)**.
+**MEFE** is a password-protected, cloud-first wardrobe curation, Outfit Studio, visual calendar, mood journal, and social style community built for **Web (PWA)**, **Apple App Store (iOS via Capacitor)**, and **Google Play Store (Android via Capacitor)**.
 
 ---
 
-## Key Features (v2.0)
+## Key Features (v2.1)
 
-- **Real-Time Firebase Cloud Sync & Offline Cache:** Cloud Firestore (`onSnapshot`) with multi-tab IndexedDB persistence, WebP-compressed Firebase Storage uploads (max 1400px, 0.82 quality), automatic one-time legacy `localStorage` migration, and a live header Sync indicator (`Synced` / `Syncing...` / `Offline`).
-- **Zero Client-Side Secrets (Firebase Cloud Functions Gen 2):** All Gemini AI analysis, vision auto-tagging, visual similar-product matching, avatar generation, content moderation, admin claims, and permanent account deletion execute exclusively in authenticated Cloud Functions (`functions/src/index.ts`).
-- **3D Opening Closet Doors Intro:** Warm walnut and brushed champagne-gold double doors featuring the MEFE coat-hanger monogram open once per session (and automatically respect `prefers-reduced-motion`).
-- **Personalized Avatar Studio & ’90s Clueless Rail:** Face + Full-Body guided uploader with mandatory biometric privacy consent and instant source-photo deletion option; instant 2D garment layering with client-side background-removal cutouts, AI Try-On Preview, and spoken AI Stylist feedback via Web Speech API.
-- **Visual Outfit Calendar & Daily Intention Streak:** 7-column monthly grid rendering tall `360×720` WebP dressed-avatar thumbnails directly inside day cells, a Daily Intention Streak counter (`🔥 N`), mood dots synced from the Journal, and a tablet/desktop split-pane inspector.
-- **Closet Create/Edit & Camera Roll:** Create or edit garments with separate **Take Photo** and **Camera Roll** buttons (without forced `capture` attribute), aspect cropper, WebP compression, PNG background cutout, optional brand/price tracking, and AI Auto-Tag prefill.
-- **Daily MEFE Welcome Quotes (EN / FR / ES):** 48+ original quotes deterministic by local date across devices, with shuffle and a *“Dress for this feeling →”* launch into Avatar Studio.
-- **Shop Similar 2.0:** Visual product matching cards with skeleton loading, 24-hour Firestore query cache, Admin-managed retailer partner chips, and a conspicuous FTC affiliate disclosure banner.
-- **App Store, Play Store & Foldable Ready:** Sign in with Apple + Google + Email, Report & Block UGC safety, first-post Community Guidelines EULA, in-app JSON Data Export & Permanent Account Deletion, standalone compliance routes (`#/privacy`, `#/terms`, `#/community-guidelines`, `#/delete-account`), Capacitor config (`capacitor.config.ts`), safe-area insets, tablet Navigation Rail, and foldable Viewport Segments support.
-- **Patch Notes:** Unobtrusively accessible from the Footer and Menu (`Patch Notes (v2.0.0)`).
+- **Strict Password-Protected Account Gate & 3-Step Onboarding:** Unauthenticated visitors see a dedicated MEFE Sign In / Create Account experience (Email/Password with 5-rule strength validation, Forgot Password, Google, and Apple Sign-In), followed by a 3-step first-time setup to claim a unique `@username`, choose style vibes, optionally add a first garment, and configure privacy/reminders.
+- **Silent Always-On Cloud Sync & Offline Cache:** Real-time Firestore (`onSnapshot`) subscriptions with multi-tab IndexedDB persistence and WebP-compressed Firebase Storage uploads run silently in the background with zero noisy sync chrome—displaying only a subtle offline notice when network connectivity drops.
+- **Full Social Profiles (`@username`), Follow System & Notifications:** Customizable 3:1 cover banners and 1:1 avatars with zoom/pan cropping, bio, pronouns, location, website, style vibes, pinned Daily MEFE Welcome Quote (EN/FR/ES), Public/Private account toggle with Follow Request approval, Bookmarks, and a real-time Notifications Drawer.
+- **Global Search & Explore:** Search across `@people`, community posts, your personal closet, and saved outfits from the top bar.
+- **100% Deterministic Wardrobe Data & Insights:** Zero hardcoded metrics or AI dependencies—every wear count, cost-per-wear average, high-mood percentage, top mood color, category bar chart, and 30+ day unworn list computes strictly from your real Closet and Mood Journal records.
+- **Outfit Studio & Visual Calendar:** Customizable 2D editorial silhouette (body silhouette, skin tone, hairstyle, hair color, optional local base photo), 20 garment cuts, ’90s Clueless Wardrobe Rail, optional Public Lookbook toggle, and a 7-column monthly visual calendar with a Daily Intention Streak counter.
+- **Complete 5-Section Settings & Espresso Dark Mode:** Account & Security (Change Email/Password, Email Verification, Re-Authenticated Account Deletion), Light / Espresso Dark / System themes, Reduced Motion, Currency, Privacy & Safety (Private Account, Comment Permissions, Blocked & Muted management), Notifications, and JSON Data Export.
+- **Hardened Admin & Moderation Console:** Strictly hidden for non-admin accounts, featuring confirmation dialogs for role/mute/ban actions, self-demote/self-ban protection, password reset triggers, structured HTTPS retailer partner cards, and a community moderation queue.
+- **Patch Notes:** Unobtrusively accessible from the Footer, Menu, and Settings (`Patch Notes (v2.1.0)`).
 
 ---
 
 ## Documentation (`docs/`)
 
-All platform blueprints are versioned alongside the codebase and updated for v2.0:
+All platform blueprints are versioned alongside the codebase and updated for v2.1:
 
-1. [MEFE Architecture Plan](./docs/MEFE-Architecture-Plan.md) — Technology stack, WCAG 2.2 AA design system, feature logic, and cloud security architecture.
-2. [MEFE Data Schema & Security Rules](./docs/MEFE-Data-Schema.md) — Complete Firestore collection schemas, composite indexes, and Firestore/Storage rules.
+1. [MEFE Architecture Plan](./docs/MEFE-Architecture-Plan.md) — Technology stack, WCAG 2.2 AA Light & Espresso Dark design system, deterministic feature logic, and cloud security architecture.
+2. [MEFE Data Schema & Security Rules](./docs/MEFE-Data-Schema.md) — Complete Firestore collection schemas, composite doc IDs, composite indexes, and Firestore/Storage rules.
 3. [MEFE Navigational Breakout](./docs/MEFE-Navigational-Breakout.md) — Adaptive screen-by-screen UI/UX specification across mobile, foldable, tablet, and desktop viewports.
 
 ---
@@ -37,7 +36,7 @@ All platform blueprints are versioned alongside the codebase and updated for v2.
 
 ### Prerequisites
 - Node.js 22+
-- Firebase CLI (`npm install -g firebase-tools`) for deploying rules and Gen 2 Cloud Functions
+- Firebase CLI (`npm install -g firebase-tools`) for deploying rules, indexes, and Gen 2 Cloud Functions
 
 ### Install & Run Web App
 ```bash
@@ -61,10 +60,9 @@ npm run build
 
 ---
 
-## Environment Variables & Secrets
+## Environment Variables & Firebase Console Setup
 
 ### Client (`.env` / GitHub Actions Repository Secrets)
-Never place `GEMINI_API_KEY` or server credentials in `VITE_*` variables.
 - `VITE_FIREBASE_API_KEY`
 - `VITE_FIREBASE_AUTH_DOMAIN`
 - `VITE_FIREBASE_PROJECT_ID`
@@ -74,15 +72,11 @@ Never place `GEMINI_API_KEY` or server credentials in `VITE_*` variables.
 - `VITE_FIREBASE_APPCHECK_KEY` (reCAPTCHA v3 site key)
 - `VITE_FIREBASE_FUNCTIONS_REGION` (default `us-central1`)
 
-### Backend Secrets (Firebase Cloud Functions Gen 2)
-```bash
-firebase functions:secrets:set GEMINI_API_KEY
-firebase functions:secrets:set PRODUCT_SEARCH_API_KEY
-```
-
-### Firebase Auth Console Setup
-- Enable **Google**, **Apple** (configure Apple Services ID, Team ID, Key ID, and private key), and **Email/Password** providers under **Authentication → Sign-in method**.
-- Enforce **App Check** (reCAPTCHA v3 for Web, App Attest for iOS, Play Integrity for Android) prior to production store launch.
+### Required Firebase Console Auth Settings
+1. **Authentication → Sign-in method:** Enable **Email/Password**, **Google**, and **Apple** (Services ID, Team ID, Key ID, private key).
+2. **Authentication → Settings → Password policy:** Enforce min 8 chars, uppercase, lowercase, numeric, and non-alphanumeric symbol.
+3. **Authentication → Settings → User actions:** Enable **Email Enumeration Protection**.
+4. **App Check:** Enforce reCAPTCHA v3 (Web), App Attest (iOS), and Play Integrity (Android) prior to public launch.
 
 ---
 

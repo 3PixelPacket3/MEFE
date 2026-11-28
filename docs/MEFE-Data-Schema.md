@@ -1,130 +1,87 @@
-# MEFE Data Schema & Security Rules Blueprint (v2.0)
+# MEFE Data Schema & Security Rules Blueprint (v2.1)
 
-This document defines the production Cloud Firestore collections, composite indexes, Firestore Security Rules (`firestore.rules`), and Firebase Storage Security Rules (`storage.rules`) deployed with MEFE v2.0.
+This document defines the production Cloud Firestore collections, composite document IDs, composite indexes (`firestore.indexes.json`), Firestore Security Rules (`firestore.rules`), and Firebase Storage Security Rules (`storage.rules`) deployed with MEFE v2.1.
 
 ---
 
-## 1. `users` Collection
-Document ID: `uid` (Matches Firebase Authentication UID)
+## 1. `users/{uid}` & Private/Social Subcollections
+
+### Public Profile Document (`users/{uid}`)
+Non-admin clients are strictly blocked by `firestore.rules` from modifying `role`, `isPremium`, or `status`.
 
 | Field | Type | Description / Validation |
 | --- | --- | --- |
-| `uid` | `string` | Unique identifier from Firebase Auth |
-| `email` | `string` | User email address |
-| `displayName` | `string` | Public profile handle (3–30 characters) |
-| `photoURL` | `string` | Profile image URL |
-| `bio` | `string` | Short style philosophy bio (max 160 characters) |
+| `uid` | `string` | Matches Firebase Auth UID |
+| `username` | `string` | Unique handle displayed as `@handle` (3–24 chars, `[a-z0-9_.]`) |
+| `usernameLower` | `string` | Lowercase mirror for exact/prefix search |
+| `displayName` | `string` | Public display name (2–40 chars) |
+| `displayNameLower` | `string` | Lowercase mirror for case-insensitive People search |
+| `photoURL` | `string \| null` | Circular profile avatar (WebP in Firebase Storage) |
+| `coverPhotoURL` | `string \| null` | 3:1 profile header banner image (WebP in Firebase Storage) |
+| `bio` | `string` | Max 200 chars |
+| `pronouns` | `string \| null` | Optional (max 25 chars) |
+| `location` | `string \| null` | Optional city/region (max 50 chars) |
+| `websiteUrl` | `string \| null` | Optional personal/social link (`https://`) |
+| `styleVibes` | `array<string>` | Up to 6 tags (e.g., `['minimalist', 'earthy', 'vintage']`) |
+| `pinnedQuoteId` | `string \| null` | Optional pinned MEFE welcome quote ID |
+| `onboardingCompleted` | `boolean` | Gates the 3-step first-time setup flow |
 | `role` | `string` | `'user' \| 'admin'` (Admin-only write; mirrored in Custom Claims) |
-| `isPremium` | `boolean` | Premium entitlement override (Admin-only write) |
-| `preferredLanguage` | `string` | `'en' \| 'fr' \| 'es'` |
-| `status` | `map` | `{ state: 'active' \| 'muted' \| 'banned', until: string \| null, reason: string }` (Admin-only write) |
-| `avatarConfig` | `map` | `{ baseModelId, skinTone, hairStyle, hairColor, canvasScale, customAvatarUrl, biometricConsentAt, deleteSourcePhotosImmediately, stylePreset }` |
-| `acceptedGuidelinesAt` | `string \| null` | ISO timestamp of Community Guidelines / EULA acceptance |
-| `followersCount` | `number` | Counter cache |
-| `followingCount` | `number` | Counter cache |
-| `createdAt` | `string` | ISO timestamp on creation |
-| `updatedAt` | `string` | ISO timestamp on last modification |
+| `isPremium` | `boolean` | Admin / RevenueCat-only write |
+| `status` | `map` | `{ state: 'active' \| 'muted' \| 'banned', until: timestamp \| null, reason: string }` (Admin-only write) |
+| `avatarConfig` | `map` | `{ baseModelId, hairStyleId, hairColor, skinToneHex, skinDepth, eyeColor, poseId }` |
+| `settings` | `map` | `{ appearance, privacy, notifications }` (`UserSettings`) |
+| `postsCount` / `followersCount` / `followingCount` | `number` | Denormalized counters |
+| `streakCount` / `lastCheckInDate` | `number` / `string \| null` | Deterministic streak counter & canonical `YYYY-MM-DD` |
+| `createdAt` / `updatedAt` | `timestamp` | Timestamps |
+
+### Owner-Only Subcollections under `users/{uid}`
+- `users/{uid}/private/account`: Stores private `email` and notification preferences so other signed-in users can never read a member's email.
+- `users/{uid}/bookmarks/{postId}`: Saved posts (`postId`, `postMediaUrl`, `authorId`, `authorUsername`, `captionPreview`, `savedAt`).
+- `users/{uid}/blocks/{targetUid}`: Blocked accounts (atomically removes `follows` and `follow_requests` in both directions).
+- `users/{uid}/mutes/{targetUid}`: Muted accounts filtered from the viewer's feed.
+- `users/{uid}/notifications/{notificationId}`: Real-time likes, comments, follows, and follow request notifications (`isRead` toggleable by owner).
 
 ---
 
-## 2. `closet_items` Collection
-Document ID: `itemId`
-
-| Field | Type | Description / Validation |
-| --- | --- | --- |
-| `itemId` | `string` | Unique identifier |
-| `userId` | `string` | Owner reference (`users.uid`) |
-| `name` | `string` | Garment title (e.g., `"Vintage Terracotta Tailored Blazer"`) |
-| `imageUrl` | `string` | Firebase Storage download URL (WebP, max 1400px, 0.82 quality) |
-| `storagePath` | `string \| null` | Storage object path for cleanup on edit/delete (`users/{uid}/closet/...`) |
-| `transparentPngUrl` | `string \| null` | Transparent PNG cutout URL for Avatar Studio layering |
-| `transparentStoragePath` | `string \| null` | Storage path for cutout PNG cleanup |
-| `category` | `string` | `'tops' \| 'bottoms' \| 'dresses' \| 'outerwear' \| 'shoes' \| 'accessories'` |
-| `colors` | `array<string>` | Normalized lowercase colors |
-| `useCases` | `array<string>` | Context tags (`['work', 'dinner', 'casual']`) |
-| `emotionalTags` | `array<string>` | Feeling tags (`['confident', 'grounded', 'poised']`) |
-| `brand` | `string?` | Optional garment brand |
-| `purchasePrice` | `number \| null` | Optional purchase price for cost-per-wear tracking |
-| `wearCount` | `number` | Incremented when logged in Mood Journal |
-| `lastWornAt` | `string \| null` | ISO timestamp of last logged wear |
-| `searchKeywords` | `array<string>` | Pre-tokenized search keywords |
-| `createdAt` / `updatedAt` | `string` | ISO timestamps |
+## 2. Social Graph & Uniqueness Collections
+- **`usernames/{usernameLower}`:** Atomic handle uniqueness registry (`{ uid, createdAt }`) written inside a Firestore transaction alongside `users/{uid}`.
+- **`follows/{followerId}_{followingId}`:** Composite doc ID preventing duplicate follows (`followerId`, `followingId`, denormalized snapshots, `createdAt`).
+- **`follow_requests/{requesterId}_{targetId}`:** Pending follow approvals for private accounts (`requesterId`, `targetId`, `status: 'pending' | 'accepted' | 'declined'`, `createdAt`).
 
 ---
 
-## 3. `outfits` Collection
-Document ID: `outfitId`
+## 3. Core Wardrobe, Outfit, Journal & Feed Collections
+- **`closet_items/{itemId}`:** Owner-only (`userId`), `name`, `imageUrl`, `storagePath`, `transparentPngUrl`, `category`, `garmentCut` (20 cuts), `fitMode` (`'3d_shell' | 'photo_pin'`), `brand`, `purchasePrice`, `currency`, `colors`, `useCases`, `emotionalTags`, `wearCount`, `lastWornAt`, `createdAt`, `updatedAt`.
+- **`outfits/{outfitId}`:** Owner read/write (plus public read when `isPublicLookbook == true`), `name`, `itemIds`, `moodTarget`, `scheduledDates`, `isPublicLookbook`, `avatarCanvasState`, `equippedOverrides`, `previewImageUrl`, `createdAt`, `updatedAt`.
+- **`journal_entries/{userId}_{YYYY-MM-DD}`:** Owner-only daily check-in (`moodScore`, `emotionsLogged`, `outfitId`, `wornItemIds`, `entryText`, `createdAt`, `updatedAt`). Zero AI fields.
+- **`posts/{postId}`:** `authorId`, `authorUsername`, `authorDisplayName`, `authorPhotoURL`, `mediaUrl`, `caption` (max 500 chars), `visibility` (`'everyone' | 'followers' | 'only_me'`), `outfitId`, `taggedItemCount`, `taggedItems` (lightweight public snapshots), `likeCount`, `commentCount`, `bookmarkCount`, `createdAt`, `editedAt`.
+  - Subcollection `posts/{postId}/likes/{userId}`
+  - Subcollection `posts/{postId}/comments/{commentId}`
+- **`reports/{reportId}`:** Community safety reports (`targetType: 'post' | 'comment' | 'user'`, `reason`, `details`, `status: 'open' | 'reviewed' | 'action_taken' | 'dismissed'`).
+- **`retailers/{retailerId}`:** Admin-managed structured HTTPS partner store cards.
+- **`admin_audit_logs/{logId}`:** Immutable audit records written only by Admin Cloud Functions.
 
-| Field | Type | Description / Validation |
-| --- | --- | --- |
-| `outfitId` | `string` | Unique identifier |
-| `userId` | `string` | Owner reference |
-| `name` | `string` | Outfit name |
-| `itemIds` | `array<string>` | Referenced `closet_items.itemId` values |
-| `moodTarget` | `string` | Target feeling / emotional intention |
-| `scheduledDates` | `array<string>` | Calendar dates formatted `YYYY-MM-DD` (indexed with `ARRAY_CONTAINS`) |
-| `avatarCanvasState` | `map` | Per-item `{ x, y, zIndex, scale }` placement metadata |
-| `previewImageUrl` | `string \| null` | Tall `360×720` WebP dressed-avatar snapshot URL |
-| `previewStoragePath` | `string \| null` | Storage path (`users/{uid}/outfits/...`) |
-| `aiTryOnUrl` | `string \| null` | Optional AI Try-On rendered full-body URL |
-| `createdAt` / `updatedAt` | `string` | ISO timestamps |
+*(Note: The legacy `insights` collection is deprecated and never written—all Wardrobe Data & Telemetry is computed deterministically on the client from the user's cached `closet_items`, `outfits`, and `journal_entries`.)*
 
 ---
 
-## 4. `journal_entries` Collection
-Document ID: `${userId}_${YYYY-MM-DD}`
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `journalId` | `string` | Composite daily identifier |
-| `userId` | `string` | Owner reference |
-| `date` | `string` | Canonical local date (`YYYY-MM-DD`) |
-| `moodScore` | `number` | Integer `1` to `10` |
-| `emotionsLogged` | `array<string>` | Selected feeling chips |
-| `outfitId` | `string \| null` | Auto-suggested or user-chosen outfit reference |
-| `wornItemIds` | `array<string>` | Copied item IDs for fast telemetry aggregation |
-| `entryText` | `string` | Reflective journal notes |
-| `sentimentScore` | `number \| null` | Normalized `-1.0` to `1.0` score from Cloud Functions |
-| `aiProcessed` | `boolean` | Processing flag |
-| `createdAt` / `updatedAt` | `string` | ISO timestamps |
+## 4. Composite Indexes (`firestore.indexes.json`)
+All 12 production composite indexes:
+1. `closet_items`: `(userId ASC, category ASC, createdAt DESC)`
+2. `closet_items`: `(userId ASC, createdAt DESC)`
+3. `outfits`: `(userId ASC, scheduledDates ARRAY_CONTAINS)`
+4. `outfits`: `(userId ASC, isPublicLookbook ASC, createdAt DESC)`
+5. `journal_entries`: `(userId ASC, date DESC)`
+6. `posts`: `(visibility ASC, createdAt DESC)`
+7. `posts`: `(authorId ASC, createdAt DESC)`
+8. `posts`: `(authorId ASC, visibility ASC, createdAt DESC)`
+9. `follows`: `(followingId ASC, createdAt DESC)`
+10. `follows`: `(followerId ASC, createdAt DESC)`
+11. `follow_requests`: `(targetId ASC, status ASC, createdAt DESC)`
+12. `reports`: `(status ASC, createdAt DESC)`
 
 ---
 
-## 5. `insights` Collection
-Document ID: `insightId` (Owner read-only; written solely by `generateInsights` Cloud Function)
-
-Fields: `insightId`, `userId`, `period`, `startDate`, `endDate`, `powerColor`, `topOutfitId`, `categoryCorrelations`, `aiNarrativeSummary`, `actionableTip`, `generatedAt`.
-
----
-
-## 6. `posts` Collection & Subcollections
-Document ID: `postId`
-- Fields: `postId`, `authorId`, `authorDisplayName`, `authorPhotoURL`, `mediaUrl`, `mediaStoragePath`, `caption` (max 500 chars), `outfitId`, `taggedItemCount`, `likeCount`, `commentCount`, `createdAt`.
-- Subcollection `posts/{postId}/likes/{userId}`: `{ userId, createdAt }`.
-- Subcollection `posts/{postId}/comments/{commentId}`: `{ commentId, authorId, authorDisplayName, authorPhotoURL, text (max 280 chars), createdAt }`.
-
----
-
-## 7. `retailers`, `reports`, `blocks`, `similar_product_cache`, and `admin_audit_logs`
-- **`retailers/{retailerId}`:** Structured JSON partner store configs (`name`, `logoUrl`, `searchUrlTemplate`, `affiliateId`, `isActive`, `priorityOrder`, `updatedAt`). Public read for authenticated users; Admin write only.
-- **`reports/{reportId}`:** UGC and AI output safety reports (`reporterId`, `targetType`: `'post' | 'comment' | 'ai_output'`, `targetId`, `reason`, `status`, `createdAt`). Authenticated users can create; Admins review/update.
-- **`blocks/{blockerId_blockedUserId}`:** Owner-scoped blocked user pairs for instant Social Feed filtering.
-- **`similar_product_cache/{cacheKey}`:** 24-hour cached retail search results written exclusively by `findSimilarProducts` Cloud Function.
-- **`admin_audit_logs/{logId}`:** Immutable audit records written only by Admin Cloud Functions; Admin read-only.
-
----
-
-## 8. Composite Indexes (`firestore.indexes.json`)
-- `closet_items`: `(userId ASC, category ASC, createdAt DESC)` and `(userId ASC, createdAt DESC)`
-- `outfits`: `(userId ASC, scheduledDates ARRAY_CONTAINS)` and `(userId ASC, createdAt DESC)`
-- `journal_entries`: `(userId ASC, date DESC)`
-- `insights`: `(userId ASC, generatedAt DESC)`
-- `posts`: `(createdAt DESC)`
-- `reports`: `(status ASC, createdAt DESC)`
-- `blocks`: `(blockerId ASC, createdAt DESC)`
-
----
-
-## 9. Security Rules Summary
-- **`firestore.rules`:** Enforces authentication, owner isolation, non-banned/non-muted checks, strict caption/comment length validation, and blocks non-admin clients from altering `role`, `isPremium`, `status`, or `permissions` on `users/{userId}`.
-- **`storage.rules`:** Enforces owner-only reads/writes under `users/{uid}/**`, authenticated uploads under `posts/{postId}/**`, MIME restriction `image/(jpeg|png|webp)`, and 10 MB maximum file size.
+## 5. Security Rules Summary
+- **`firestore.rules`:** Enforces authentication, owner isolation, private account subcollection isolation, atomic `@username` regex validation, post visibility rules, mute/ban checks, and strict protection of `role`, `isPremium`, and `status`.
+- **`storage.rules`:** Public read for `users/{uid}/profile/{fileName}` (avatars & banners), owner-only read/write for private `users/{uid}/**`, authenticated uploads under `posts/{postId}/{fileName}`, MIME restriction `image/(jpeg|png|webp)`, and 10 MB maximum file size.

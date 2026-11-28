@@ -18,6 +18,7 @@ interface Props {
   outfits: Outfit[];
   closetItems: ClosetItem[];
   journals: JournalEntry[];
+  showDailyStreak?: boolean;
   onScheduleOutfit: (outfitId: string, dateStr: string) => void;
   onEditLookInStudio?: (outfit: Outfit) => void;
   onLogMoodForDate?: (dateStr: string, outfitId?: string | null) => void;
@@ -33,6 +34,7 @@ export const OutfitCalendar: React.FC<Props> = ({
   outfits,
   closetItems,
   journals,
+  showDailyStreak = true,
   onScheduleOutfit,
   onEditLookInStudio,
   onLogMoodForDate,
@@ -138,9 +140,9 @@ export const OutfitCalendar: React.FC<Props> = ({
                 className="p-3.5 rounded-2xl bg-white border border-[#E6DDD0] space-y-3 shadow-2xs"
               >
                 <div className="flex gap-3">
-                  {(outfit.aiTryOnUrl || outfit.previewImageUrl) && (
+                  {outfit.previewImageUrl && (
                     <img
-                      src={outfit.aiTryOnUrl || outfit.previewImageUrl || ''}
+                      src={outfit.previewImageUrl}
                       alt={outfit.name}
                       className="w-20 h-36 rounded-xl object-cover border border-[#C5A059]/40 shrink-0"
                     />
@@ -277,16 +279,18 @@ export const OutfitCalendar: React.FC<Props> = ({
 
         <div className="flex items-center gap-3">
           {/* Daily Intention Streak Flame Counter */}
-          <div
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-gradient-to-r from-[#3C2F2F] to-[#261E1D] text-white shadow-sm"
-            title="Consecutive days with scheduled outfits or mood check-ins"
-          >
-            <Flame className="w-4 h-4 text-[#E2725B] fill-[#E2725B]" />
-            <span className="text-xs font-extrabold text-[#F3DFB0]">🔥 {streakDays}</span>
-            <span className="hidden sm:inline text-[10px] uppercase tracking-wider text-[#E6DDD0] font-semibold">
-              Day Streak
-            </span>
-          </div>
+          {showDailyStreak && (
+            <div
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-gradient-to-r from-[#3C2F2F] to-[#261E1D] text-white shadow-sm"
+              title="Consecutive days with scheduled outfits or mood check-ins"
+            >
+              <Flame className="w-4 h-4 text-[#E2725B] fill-[#E2725B]" />
+              <span className="text-xs font-extrabold text-[#F3DFB0]">{streakDays}</span>
+              <span className="hidden sm:inline text-[10px] uppercase tracking-wider text-[#E6DDD0] font-semibold">
+                Day Streak
+              </span>
+            </div>
+          )}
 
           <div className="flex items-center gap-1.5">
             <button
@@ -367,11 +371,11 @@ export const OutfitCalendar: React.FC<Props> = ({
                     )}
                   </div>
 
-                  {/* Full-Body Vertical Avatar Thumbnail OR Subtle + Button */}
-                  {primaryOutfit && (primaryOutfit.aiTryOnUrl || primaryOutfit.previewImageUrl) ? (
+                  {/* Full-Body Vertical Thumbnail OR Subtle + Button */}
+                  {primaryOutfit && primaryOutfit.previewImageUrl ? (
                     <div className="mt-1 relative flex-1 w-full rounded-xl overflow-hidden bg-[#F3EDE3] border border-[#C5A059]/30">
                       <img
-                        src={primaryOutfit.aiTryOnUrl || primaryOutfit.previewImageUrl || ''}
+                        src={primaryOutfit.previewImageUrl}
                         alt={primaryOutfit.name}
                         loading="lazy"
                         className="w-full h-full object-cover group-hover:scale-105 transition duration-300"

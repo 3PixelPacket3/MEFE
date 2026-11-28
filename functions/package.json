@@ -1,7 +1,7 @@
 {
   "name": "mefe-cloud-functions",
-  "version": "2.0.0",
-  "description": "MEFE Firebase Cloud Functions (Gen 2) for AI Insights, Vision Tagging, Product Matching, Avatar Studio, Moderation, and Account Deletion",
+  "version": "2.1.0",
+  "description": "MEFE Firebase Cloud Functions (Gen 2) for Admin Claims, Moderation Queue, and Permanent Account Deletion",
   "main": "lib/index.js",
   "engines": {
     "node": "22"
@@ -13,7 +13,6 @@
     "deploy": "firebase deploy --only functions"
   },
   "dependencies": {
-    "@google/genai": "^1.0.0",
     "firebase-admin": "^13.0.0",
     "firebase-functions": "^6.3.0"
   },

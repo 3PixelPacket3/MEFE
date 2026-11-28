@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   setDoc,
   deleteDoc,
   getDocs,
@@ -8,500 +9,52 @@ import {
   where,
   orderBy,
   onSnapshot,
+  runTransaction,
   writeBatch,
   Unsubscribe,
 } from 'firebase/firestore';
 import { db, auth, isFirebaseConfigured, callCloudFunction } from '../lib/firebase';
-import {
-  compressImageToWebP,
-  uploadImageToStorage,
-  deleteStorageFileByPath,
-} from '../utils/imageUtils';
+import { deleteStorageFileByPath } from '../utils/imageUtils';
 import {
   User,
   ClosetItem,
   Outfit,
   JournalEntry,
-  Insight,
   Post,
   PostComment,
   Retailer,
   AdminAuditLog,
   ContentReport,
-  CloudSyncState,
+  FollowRecord,
+  FollowRequestRecord,
+  NotificationItem,
+  BookmarkItem,
+  SafetyUserEntry,
+  DEFAULT_USER_SETTINGS,
+  DEFAULT_AVATAR_CONFIG,
 } from '../types';
 
-const STORAGE_KEYS = {
-  USERS: 'mefe_users_v1',
-  CURRENT_USER_ID: 'mefe_current_user_id_v1',
-  CLOSET: 'mefe_closet_v1',
-  OUTFITS: 'mefe_outfits_v1',
-  JOURNALS: 'mefe_journals_v1',
-  INSIGHTS: 'mefe_insights_v1',
-  POSTS: 'mefe_posts_v1',
-  RETAILERS: 'mefe_retailers_v1',
-  LOGS: 'mefe_audit_logs_v1',
-  FRIENDS: 'mefe_friends_v1',
-  REPORTS: 'mefe_reports_v1',
-  RESET_USERS: 'mefe_reset_users_v1',
-  MIGRATED_PREFIX: 'mefe_cloud_migrated_',
+const KEYS = {
+  USERS: 'mefe_v21_users',
+  SESSION_UID: 'mefe_v21_session_uid',
+  CREDENTIALS: 'mefe_v21_credentials',
+  USERNAMES: 'mefe_v21_usernames',
+  CLOSET: 'mefe_v21_closet',
+  OUTFITS: 'mefe_v21_outfits',
+  JOURNALS: 'mefe_v21_journals',
+  POSTS: 'mefe_v21_posts',
+  FOLLOWS: 'mefe_v21_follows',
+  FOLLOW_REQUESTS: 'mefe_v21_follow_requests',
+  NOTIFICATIONS: 'mefe_v21_notifications',
+  BOOKMARKS: 'mefe_v21_bookmarks',
+  BLOCKS: 'mefe_v21_blocks',
+  MUTES: 'mefe_v21_mutes',
+  REPORTS: 'mefe_v21_reports',
+  RETAILERS: 'mefe_v21_retailers',
+  LOGS: 'mefe_v21_audit_logs',
 };
 
-export const DEFAULT_USER_PERMISSIONS = [
-  'wardrobe:read',
-  'wardrobe:write',
-  'outfits:read',
-  'outfits:write',
-  'journal:read',
-  'journal:write',
-  'insights:read',
-  'social:read',
-  'social:post',
-];
-
-export const ADMIN_PERMISSIONS = [
-  ...DEFAULT_USER_PERMISSIONS,
-  'admin:manage_users',
-  'admin:manage_roles',
-  'admin:audit_logs',
-];
-
-const DEFAULT_USERS: User[] = [
-  {
-    uid: 'user_camille',
-    email: 'camille@cosmostyle.com',
-    displayName: 'Camille Laurent',
-    photoURL:
-      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-    bio: 'Architectural stylist & minimalist curator. Choosing the feeling first, then dressing for it.',
-    role: 'user',
-    permissions: DEFAULT_USER_PERMISSIONS,
-    isDemo: true,
-    isPremium: true,
-    preferredLanguage: 'en',
-    status: { state: 'active', until: null, reason: 'Demo account with sample collection' },
-    avatarConfig: {
-      baseModelId: 'atelier_classic',
-      skinTone: '#F1C6B1',
-      hairStyle: 'long_wavy',
-      hairColor: '#4A2E18',
-      canvasScale: 1.0,
-      stylePreset: 'editorial',
-    },
-    followersCount: 1420,
-    followingCount: 388,
-    acceptedGuidelinesAt: '2026-08-01T10:00:00Z',
-    createdAt: '2026-08-01T10:00:00Z',
-    updatedAt: '2026-10-01T12:00:00Z',
-  },
-  {
-    uid: 'admin_joshua',
-    email: 'oharajoshua333@gmail.com',
-    displayName: "Joshua O'Hara (Admin)",
-    photoURL:
-      'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80',
-    bio: 'Platform Lead & Systems Architect.',
-    role: 'admin',
-    permissions: ADMIN_PERMISSIONS,
-    isDemo: false,
-    isPremium: true,
-    preferredLanguage: 'en',
-    status: { state: 'active', until: null, reason: 'Super administrator privilege' },
-    avatarConfig: {
-      baseModelId: 'atelier_classic',
-      skinTone: '#E0AC69',
-      hairStyle: 'sleek_bob',
-      hairColor: '#1A1110',
-      canvasScale: 1.0,
-      stylePreset: 'minimal',
-    },
-    followersCount: 3450,
-    followingCount: 180,
-    acceptedGuidelinesAt: '2026-07-15T08:00:00Z',
-    createdAt: '2026-07-15T08:00:00Z',
-    updatedAt: '2026-10-02T15:30:00Z',
-  },
-  {
-    uid: 'user_maya',
-    email: 'maya.lin@mefe.app',
-    displayName: 'Maya Lin',
-    photoURL:
-      'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=400&q=80',
-    bio: 'Eco-conscious textile designer & vintage hunter based in Paris.',
-    role: 'user',
-    permissions: DEFAULT_USER_PERMISSIONS,
-    isDemo: false,
-    isPremium: true,
-    preferredLanguage: 'en',
-    status: { state: 'active', until: null, reason: 'Active creator' },
-    avatarConfig: {
-      baseModelId: 'atelier_classic',
-      skinTone: '#EAC0A2',
-      hairStyle: 'curly_high',
-      hairColor: '#2B1B17',
-      canvasScale: 1.0,
-      stylePreset: 'clueless',
-    },
-    followersCount: 890,
-    followingCount: 215,
-    acceptedGuidelinesAt: '2026-08-15T09:00:00Z',
-    createdAt: '2026-08-15T09:00:00Z',
-    updatedAt: '2026-10-02T11:00:00Z',
-  },
-];
-
-const DEFAULT_FRIENDS = [
-  {
-    relationshipId: 'rel_1',
-    userId: 'user_camille',
-    targetUserId: 'admin_joshua',
-    status: 'friend' as const,
-    createdAt: '2026-08-01T10:00:00Z',
-  },
-  {
-    relationshipId: 'rel_2',
-    userId: 'user_camille',
-    targetUserId: 'user_maya',
-    status: 'friend' as const,
-    createdAt: '2026-08-02T10:00:00Z',
-  },
-];
-
-const DEFAULT_CLOSET: ClosetItem[] = [
-  {
-    itemId: 'item_1',
-    userId: 'user_camille',
-    name: 'Vintage Terracotta Tailored Blazer',
-    imageUrl:
-      'https://images.unsplash.com/photo-1591047139829-d91aecb6caea?auto=format&fit=crop&w=800&q=80',
-    transparentPngUrl: null,
-    category: 'outerwear',
-    colors: ['terracotta', 'rust', 'cocoa'],
-    useCases: ['work', 'keynote', 'evening'],
-    emotionalTags: ['confident', 'powerful', 'grounded'],
-    brand: 'Sézane',
-    purchasePrice: 245,
-    wearCount: 14,
-    lastWornAt: '2026-11-26T09:00:00Z',
-    searchKeywords: ['blazer', 'terracotta', 'jacket', 'tailored', 'work'],
-    createdAt: '2026-08-10T12:00:00Z',
-  },
-  {
-    itemId: 'item_2',
-    userId: 'user_camille',
-    name: 'Ivory Silk Cowl Blouse',
-    imageUrl:
-      'https://images.unsplash.com/photo-1602810318383-e386cc2a3ccf?auto=format&fit=crop&w=800&q=80',
-    transparentPngUrl: null,
-    category: 'tops',
-    colors: ['ivory', 'cream', 'white'],
-    useCases: ['work', 'dinner', 'casual'],
-    emotionalTags: ['serene', 'poised', 'chic'],
-    brand: 'Theory',
-    purchasePrice: 185,
-    wearCount: 19,
-    lastWornAt: '2026-11-27T11:00:00Z',
-    searchKeywords: ['silk', 'blouse', 'ivory', 'tops', 'cowl'],
-    createdAt: '2026-08-12T14:00:00Z',
-  },
-  {
-    itemId: 'item_3',
-    userId: 'user_camille',
-    name: 'Pleated Cocoa Wide-Leg Trousers',
-    imageUrl:
-      'https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=800&q=80',
-    transparentPngUrl: null,
-    category: 'bottoms',
-    colors: ['cocoa', 'espresso', 'brown'],
-    useCases: ['work', 'gallery', 'everyday'],
-    emotionalTags: ['empowered', 'comfortable', 'focused'],
-    brand: 'COS',
-    purchasePrice: 135,
-    wearCount: 22,
-    lastWornAt: '2026-11-27T11:00:00Z',
-    searchKeywords: ['trousers', 'pants', 'brown', 'pleated', 'tailored'],
-    createdAt: '2026-08-15T09:00:00Z',
-  },
-  {
-    itemId: 'item_4',
-    userId: 'user_camille',
-    name: 'Saffron Cable Cashmere Sweater',
-    imageUrl:
-      'https://images.unsplash.com/photo-1576566588028-4147f3842f27?auto=format&fit=crop&w=800&q=80',
-    transparentPngUrl: null,
-    category: 'tops',
-    colors: ['yellow', 'saffron', 'gold'],
-    useCases: ['weekend', 'creative', 'casual'],
-    emotionalTags: ['energized', 'joyful', 'vibrant'],
-    brand: 'Naadam',
-    purchasePrice: 165,
-    wearCount: 11,
-    lastWornAt: '2026-11-24T14:00:00Z',
-    searchKeywords: ['sweater', 'cashmere', 'knit', 'yellow', 'saffron'],
-    createdAt: '2026-08-20T10:00:00Z',
-  },
-  {
-    itemId: 'item_5',
-    userId: 'user_camille',
-    name: 'Italian Leather Almond Toe Boots',
-    imageUrl:
-      'https://images.unsplash.com/photo-1543163521-1bf539c55dd2?auto=format&fit=crop&w=800&q=80',
-    transparentPngUrl: null,
-    category: 'shoes',
-    colors: ['black', 'espresso'],
-    useCases: ['daily', 'commute', 'dinner'],
-    emotionalTags: ['unstoppable', 'grounded'],
-    brand: 'M.Gemi',
-    purchasePrice: 320,
-    wearCount: 27,
-    lastWornAt: '2026-11-26T09:00:00Z',
-    searchKeywords: ['boots', 'shoes', 'leather', 'black', 'ankle'],
-    createdAt: '2026-08-05T08:00:00Z',
-  },
-  {
-    itemId: 'item_6',
-    userId: 'user_camille',
-    name: 'Sculptural Minimalist Leather Tote',
-    imageUrl:
-      'https://images.unsplash.com/photo-1584917865442-de89df76afd3?auto=format&fit=crop&w=800&q=80',
-    transparentPngUrl: null,
-    category: 'accessories',
-    colors: ['caramel', 'terracotta'],
-    useCases: ['work', 'travel', 'meetings'],
-    emotionalTags: ['organized', 'composed'],
-    brand: 'Polène',
-    purchasePrice: 410,
-    wearCount: 30,
-    lastWornAt: '2026-11-27T09:00:00Z',
-    searchKeywords: ['bag', 'tote', 'leather', 'handbag', 'accessories'],
-    createdAt: '2026-08-02T10:00:00Z',
-  },
-  {
-    itemId: 'item_7',
-    userId: 'user_camille',
-    name: 'Pleated Camel Wool Trench',
-    imageUrl:
-      'https://images.unsplash.com/photo-1544441893-675973e31985?auto=format&fit=crop&w=800&q=80',
-    transparentPngUrl: null,
-    category: 'outerwear',
-    colors: ['camel', 'beige', 'sand'],
-    useCases: ['travel', 'rainy', 'city'],
-    emotionalTags: ['sophisticated', 'protected'],
-    brand: 'Massimo Dutti',
-    purchasePrice: 290,
-    wearCount: 8,
-    lastWornAt: '2026-11-20T08:00:00Z',
-    searchKeywords: ['trench', 'coat', 'outerwear', 'camel', 'wool'],
-    createdAt: '2026-09-01T11:00:00Z',
-  },
-  {
-    itemId: 'item_8',
-    userId: 'user_camille',
-    name: 'Burgundy Asymmetric Slip Dress',
-    imageUrl:
-      'https://images.unsplash.com/photo-1496747611176-843222e1e57c?auto=format&fit=crop&w=800&q=80',
-    transparentPngUrl: null,
-    category: 'dresses',
-    colors: ['burgundy', 'wine', 'red'],
-    useCases: ['dinner', 'cocktail', 'date'],
-    emotionalTags: ['radiant', 'alluring', 'confident'],
-    brand: 'Reformation',
-    purchasePrice: 248,
-    wearCount: 6,
-    lastWornAt: '2026-11-18T20:00:00Z',
-    searchKeywords: ['dress', 'slip', 'silk', 'burgundy', 'evening'],
-    createdAt: '2026-09-10T16:00:00Z',
-  },
-];
-
-function getLocalDateStr(offsetDays = 0): string {
-  const d = new Date();
-  d.setDate(d.getDate() + offsetDays);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-const todayStr = getLocalDateStr(0);
-const yesterday = getLocalDateStr(-1);
-const twoDaysAgo = getLocalDateStr(-2);
-const tomorrowStr = getLocalDateStr(1);
-
-const DEFAULT_OUTFITS: Outfit[] = [
-  {
-    outfitId: 'outfit_power_thu',
-    userId: 'user_camille',
-    name: 'Executive Power Thursday',
-    itemIds: ['item_1', 'item_2', 'item_3', 'item_5', 'item_6'],
-    moodTarget: 'High Confidence & Executive Presence',
-    scheduledDates: [todayStr, twoDaysAgo],
-    previewImageUrl:
-      'https://images.unsplash.com/photo-1591047139829-d91aecb6caea?auto=format&fit=crop&w=600&q=80',
-    createdAt: '2026-09-20T10:00:00Z',
-    updatedAt: '2026-11-26T15:00:00Z',
-  },
-  {
-    outfitId: 'outfit_creative_weekend',
-    userId: 'user_camille',
-    name: 'Warm Saffron Cafe & Studio',
-    itemIds: ['item_4', 'item_3', 'item_6'],
-    moodTarget: 'Creative, Open & Grounded',
-    scheduledDates: [yesterday],
-    previewImageUrl:
-      'https://images.unsplash.com/photo-1576566588028-4147f3842f27?auto=format&fit=crop&w=600&q=80',
-    createdAt: '2026-09-25T11:30:00Z',
-    updatedAt: '2026-11-27T09:00:00Z',
-  },
-  {
-    outfitId: 'outfit_gallery_evening',
-    userId: 'user_camille',
-    name: 'Burgundy Silk & Trench Ensemble',
-    itemIds: ['item_8', 'item_7', 'item_5'],
-    moodTarget: 'Radiant Sophistication',
-    scheduledDates: [tomorrowStr],
-    previewImageUrl:
-      'https://images.unsplash.com/photo-1496747611176-843222e1e57c?auto=format&fit=crop&w=600&q=80',
-    createdAt: '2026-09-27T16:00:00Z',
-    updatedAt: '2026-11-28T08:00:00Z',
-  },
-];
-
-const DEFAULT_JOURNALS: JournalEntry[] = [
-  {
-    journalId: `user_camille_${todayStr}`,
-    userId: 'user_camille',
-    date: todayStr,
-    moodScore: 9,
-    emotionsLogged: ['confident', 'powerful', 'grounded'],
-    outfitId: 'outfit_power_thu',
-    wornItemIds: ['item_1', 'item_2', 'item_3', 'item_5'],
-    entryText:
-      'Wore the terracotta blazer for our design pitch. Felt completely in my element, authoritative yet warm. Got two spontaneous compliments.',
-    sentimentScore: 0.92,
-    aiProcessed: true,
-    createdAt: new Date().toISOString(),
-  },
-  {
-    journalId: `user_camille_${yesterday}`,
-    userId: 'user_camille',
-    date: yesterday,
-    moodScore: 8,
-    emotionsLogged: ['focused', 'serene'],
-    outfitId: 'outfit_creative_weekend',
-    wornItemIds: ['item_4', 'item_3', 'item_6'],
-    entryText:
-      'Yellow knit day. The brightness kept my energy buoyant through a 4-hour drafting session.',
-    sentimentScore: 0.81,
-    aiProcessed: true,
-    createdAt: new Date(Date.now() - 86400000).toISOString(),
-  },
-  {
-    journalId: `user_camille_${twoDaysAgo}`,
-    userId: 'user_camille',
-    date: twoDaysAgo,
-    moodScore: 7,
-    emotionsLogged: ['composed', 'grounded'],
-    outfitId: null,
-    wornItemIds: ['item_2', 'item_3'],
-    entryText:
-      'Low-key studio day. Minimalist cream blouse and wide-leg trousers kept me relaxed.',
-    sentimentScore: 0.65,
-    aiProcessed: true,
-    createdAt: new Date(Date.now() - 172800000).toISOString(),
-  },
-];
-
-const DEFAULT_INSIGHT: Insight = {
-  insightId: 'insight_weekly_1',
-  userId: 'user_camille',
-  period: 'weekly',
-  startDate: twoDaysAgo,
-  endDate: todayStr,
-  powerColor: 'Terracotta',
-  topOutfitId: 'outfit_power_thu',
-  categoryCorrelations: {
-    outerwear: { blazer: 9.1, trench: 7.8 },
-    tops: { silk_blouse: 8.5, knit: 8.0 },
-    bottoms: { trousers: 8.6 },
-    dresses: { slip: 8.8 },
-  },
-  aiNarrativeSummary:
-    'MEFE noticed your confidence statistically peaks (+28%) when wearing warm earth tones like Terracotta and Cocoa Brown. Structured outerwear acts as psychological armor during high-stakes presentations, correlating with an average mood score of 9.1 out of 10.',
-  actionableTip:
-    'Schedule your Terracotta Blazer for upcoming Tuesday client reviews to reinforce executive composure.',
-  generatedAt: new Date().toISOString(),
-};
-
-const DEFAULT_POSTS: Post[] = [
-  {
-    postId: 'post_101',
-    authorId: 'user_camille',
-    authorDisplayName: 'Camille Laurent',
-    authorPhotoURL:
-      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-    mediaUrl:
-      'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1000&q=80',
-    caption:
-      'Executive Power Thursday. Terracotta + wide-leg trousers has been my anchor for high-clarity mornings. ✨ #MEFE #PickTheFeelingFirst',
-    outfitId: 'outfit_power_thu',
-    taggedItemCount: 4,
-    likeCount: 48,
-    commentCount: 2,
-    likedByMe: false,
-    likes: [{ userId: 'admin_joshua', createdAt: '2026-11-25T07:35:00Z' }],
-    comments: [
-      {
-        commentId: 'c1',
-        authorId: 'admin_joshua',
-        authorDisplayName: "Joshua O'Hara",
-        authorPhotoURL:
-          'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80',
-        text: 'The color harmony on that blazer is impeccable!',
-        createdAt: '2026-11-25T08:15:00Z',
-      },
-      {
-        commentId: 'c2',
-        authorId: 'user_maya',
-        authorDisplayName: 'Maya Lin',
-        authorPhotoURL:
-          'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=400&q=80',
-        text: 'Obsessed with this silhouette. Adding a similar piece to my wishlist right now.',
-        createdAt: '2026-11-25T08:45:00Z',
-      },
-    ],
-    createdAt: '2026-11-25T07:30:00Z',
-  },
-  {
-    postId: 'post_102',
-    authorId: 'user_maya',
-    authorDisplayName: 'Maya Lin',
-    authorPhotoURL:
-      'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=400&q=80',
-    mediaUrl:
-      'https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=1000&q=80',
-    caption:
-      'Autumn tones in Paris. Discovering that dressing in cocoa neutrals brings a calming mental cadence.',
-    outfitId: null,
-    taggedItemCount: 3,
-    likeCount: 92,
-    commentCount: 1,
-    likedByMe: true,
-    likes: [{ userId: 'user_camille', createdAt: '2026-11-24T18:05:00Z' }],
-    comments: [
-      {
-        commentId: 'c3',
-        authorId: 'user_camille',
-        authorDisplayName: 'Camille Laurent',
-        authorPhotoURL:
-          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-        text: 'Cocoa neutrals are supreme this season! Gorgeous vibe.',
-        createdAt: '2026-11-24T19:20:00Z',
-      },
-    ],
-    createdAt: '2026-11-24T18:00:00Z',
-  },
-];
+export const USERNAME_REGEX = /^[a-z0-9_.]{3,24}$/;
 
 const DEFAULT_RETAILERS: Retailer[] = [
   {
@@ -518,7 +71,7 @@ const DEFAULT_RETAILERS: Retailer[] = [
   },
   {
     retailerId: 'ret_asos',
-    name: 'ASOS Design',
+    name: 'ASOS',
     logoUrl:
       'https://images.unsplash.com/photo-1472851294608-062f824d29cc?auto=format&fit=crop&w=120&q=80',
     searchUrlTemplate: 'https://www.asos.com/search/?q={query}&affid={affiliateId}',
@@ -562,1031 +115,1546 @@ const DEFAULT_RETAILERS: Retailer[] = [
   },
 ];
 
-const DEFAULT_LOGS: AdminAuditLog[] = [
-  {
-    logId: 'log_01',
-    adminId: 'admin_joshua',
-    targetUserId: 'user_camille',
-    actionType: 'SET_PREMIUM',
-    details: { reason: 'Annual Cognitive VIP Entitlement', priorStatus: 'Free' },
-    timestamp: '2026-10-01T10:00:00Z',
-  },
-  {
-    logId: 'log_02',
-    adminId: 'admin_joshua',
-    targetUserId: 'retailers_global',
-    actionType: 'RETAILER_UPDATE',
-    details: { reason: 'Optimized search templates for Nordstrom & ASOS' },
-    timestamp: '2026-10-02T14:20:00Z',
-  },
-];
+async function hashSecret(input: string): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+    return Array.from(new Uint8Array(buf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  // Fallback deterministic hash if SubtleCrypto unavailable
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `h_${(h >>> 0).toString(16)}`;
+}
 
-export interface RealtimeCloudCallbacks {
+export function validatePasswordStrength(password: string) {
+  return {
+    minLength: password.length >= 8,
+    hasUpper: /[A-Z]/.test(password),
+    hasLower: /[a-z]/.test(password),
+    hasNumber: /\d/.test(password),
+    hasSpecial: /[^A-Za-z0-9]/.test(password),
+    get isValid() {
+      return this.minLength && this.hasUpper && this.hasLower && this.hasNumber && this.hasSpecial;
+    },
+  };
+}
+
+function getLocalDateKey(d: Date = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
+
+export interface RealtimeSubscriptions {
+  onUserUpdated: (user: User) => void;
   onClosetItems: (items: ClosetItem[]) => void;
   onOutfits: (outfits: Outfit[]) => void;
   onJournals: (entries: JournalEntry[]) => void;
-  onInsights: (insights: Insight[]) => void;
   onPosts: (posts: Post[]) => void;
+  onNotifications: (items: NotificationItem[]) => void;
+  onBookmarks: (items: BookmarkItem[]) => void;
+  onFollowRequests: (reqs: FollowRequestRecord[]) => void;
   onRetailers: (retailers: Retailer[]) => void;
-  onSyncStateChange: (state: CloudSyncState) => void;
 }
 
-class StorageEngine {
-  private get<T>(key: string, defaultValue: T): T {
+class CloudStorageEngine {
+  private get<T>(key: string, fallback: T): T {
     try {
-      const item = localStorage.getItem(key);
-      if (!item) return defaultValue;
-      return JSON.parse(item);
+      if (typeof localStorage === 'undefined') return fallback;
+      const raw = localStorage.getItem(key);
+      if (!raw) return fallback;
+      return JSON.parse(raw) as T;
     } catch {
-      return defaultValue;
+      return fallback;
     }
   }
 
   private set<T>(key: string, value: T): void {
     try {
+      if (typeof localStorage === 'undefined') return;
       localStorage.setItem(key, JSON.stringify(value));
-    } catch (e) {
-      console.warn('Local cache save warning (quota or restricted storage):', e);
+    } catch {
+      // Ignore storage quota warnings
     }
   }
 
-  private isCloudActiveForUser(userId?: string): boolean {
+  private isCloudActive(uid?: string): boolean {
     return Boolean(
       isFirebaseConfigured() &&
         db &&
         auth?.currentUser &&
-        (!userId || auth.currentUser.uid === userId)
+        (!uid || auth.currentUser.uid === uid)
     );
   }
 
   public init(): void {
     if (typeof localStorage === 'undefined') return;
-    if (!localStorage.getItem(STORAGE_KEYS.USERS)) {
-      this.set(STORAGE_KEYS.USERS, DEFAULT_USERS);
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.CURRENT_USER_ID)) {
-      this.set(STORAGE_KEYS.CURRENT_USER_ID, 'user_camille');
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.CLOSET)) {
-      this.set(STORAGE_KEYS.CLOSET, DEFAULT_CLOSET);
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.OUTFITS)) {
-      this.set(STORAGE_KEYS.OUTFITS, DEFAULT_OUTFITS);
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.JOURNALS)) {
-      this.set(STORAGE_KEYS.JOURNALS, DEFAULT_JOURNALS);
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.INSIGHTS)) {
-      this.set(STORAGE_KEYS.INSIGHTS, [DEFAULT_INSIGHT]);
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.POSTS)) {
-      this.set(STORAGE_KEYS.POSTS, DEFAULT_POSTS);
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.RETAILERS)) {
-      this.set(STORAGE_KEYS.RETAILERS, DEFAULT_RETAILERS);
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.LOGS)) {
-      this.set(STORAGE_KEYS.LOGS, DEFAULT_LOGS);
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.FRIENDS)) {
-      this.set(STORAGE_KEYS.FRIENDS, DEFAULT_FRIENDS);
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.REPORTS)) {
-      this.set(STORAGE_KEYS.REPORTS, []);
+    if (!localStorage.getItem(KEYS.RETAILERS)) {
+      this.set(KEYS.RETAILERS, DEFAULT_RETAILERS);
     }
   }
 
-  /**
-   * Real-time Firestore subscriptions scoped to the authenticated user's UID.
-   * Uses `snapshot.metadata.hasPendingWrites` to drive header sync indicator.
-   */
-  public subscribeToCloudCollections(
-    uid: string,
-    callbacks: RealtimeCloudCallbacks
-  ): Unsubscribe {
-    if (!this.isCloudActiveForUser(uid) || !db) {
-      callbacks.onSyncStateChange(navigator.onLine ? 'local' : 'offline');
+  // Build canonical User object adhering strictly to users/{uid} schema
+  private buildNewUser(params: {
+    uid: string;
+    email: string;
+    displayName?: string;
+    photoURL?: string | null;
+    emailVerified?: boolean;
+    provider: 'password' | 'google.com' | 'apple.com';
+  }): User {
+    const cleanEmail = params.email.trim().toLowerCase();
+    const isRootAdmin = cleanEmail === 'oharajoshua333@gmail.com';
+    const name = (params.displayName?.trim() || cleanEmail.split('@')[0] || 'Member').slice(0, 40);
+    const now = new Date().toISOString();
+
+    return {
+      uid: params.uid,
+      email: cleanEmail,
+      username: '',
+      usernameLower: '',
+      displayName: name,
+      displayNameLower: name.toLowerCase(),
+      photoURL: params.photoURL || null,
+      coverPhotoURL: null,
+      bio: '',
+      pronouns: null,
+      location: null,
+      websiteUrl: null,
+      styleVibes: [],
+      pinnedQuoteId: null,
+      onboardingCompleted: false,
+      emailVerified: params.emailVerified ?? params.provider !== 'password',
+      authProviders: [params.provider],
+      role: isRootAdmin ? 'admin' : 'user',
+      isPremium: isRootAdmin,
+      status: { state: 'active', until: null, reason: '' },
+      avatarConfig: { ...DEFAULT_AVATAR_CONFIG },
+      settings: structuredClone(DEFAULT_USER_SETTINGS),
+      postsCount: 0,
+      followersCount: 0,
+      followingCount: 0,
+      streakCount: 0,
+      lastCheckInDate: null,
+      acceptedGuidelinesAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  // Session Management (Strict Auth Gate — returns null if unauthenticated)
+  public getSessionUser(): User | null {
+    const uid = this.get<string | null>(KEYS.SESSION_UID, null);
+    if (!uid) return null;
+    const users = this.get<User[]>(KEYS.USERS, []);
+    return users.find((u) => u.uid === uid) || null;
+  }
+
+  public setSessionUid(uid: string | null): void {
+    if (!uid) {
+      localStorage.removeItem(KEYS.SESSION_UID);
+    } else {
+      this.set(KEYS.SESSION_UID, uid);
+    }
+  }
+
+  public async registerWithPasswordLocal(
+    email: string,
+    password: string,
+    displayName: string
+  ): Promise<User> {
+    const cleanEmail = email.trim().toLowerCase();
+    const creds = this.get<Record<string, { uid: string; hash: string }>>(KEYS.CREDENTIALS, {});
+    if (creds[cleanEmail]) {
+      throw new Error('An account with this email already exists. Please sign in instead.');
+    }
+    const uid = `u_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const hash = await hashSecret(`${cleanEmail}:${password}`);
+    creds[cleanEmail] = { uid, hash };
+    this.set(KEYS.CREDENTIALS, creds);
+
+    const user = this.buildNewUser({
+      uid,
+      email: cleanEmail,
+      displayName,
+      emailVerified: false,
+      provider: 'password',
+    });
+    const users = this.get<User[]>(KEYS.USERS, []);
+    this.set(KEYS.USERS, [...users, user]);
+    this.setSessionUid(uid);
+    return user;
+  }
+
+  public async signInWithPasswordLocal(email: string, password: string): Promise<User> {
+    const cleanEmail = email.trim().toLowerCase();
+    const creds = this.get<Record<string, { uid: string; hash: string }>>(KEYS.CREDENTIALS, {});
+    const record = creds[cleanEmail];
+    if (!record) {
+      throw new Error('Incorrect email or password');
+    }
+    const hash = await hashSecret(`${cleanEmail}:${password}`);
+    if (hash !== record.hash) {
+      throw new Error('Incorrect email or password');
+    }
+    const users = this.get<User[]>(KEYS.USERS, []);
+    const user = users.find((u) => u.uid === record.uid);
+    if (!user) {
+      throw new Error('Incorrect email or password');
+    }
+    if (user.status.state === 'banned') {
+      throw new Error('This account has been suspended.');
+    }
+    this.setSessionUid(user.uid);
+    return user;
+  }
+
+  public async verifyPasswordLocal(email: string, password: string): Promise<boolean> {
+    const cleanEmail = email.trim().toLowerCase();
+    const creds = this.get<Record<string, { uid: string; hash: string }>>(KEYS.CREDENTIALS, {});
+    const record = creds[cleanEmail];
+    if (!record) return true; // OAuth accounts don't have local password
+    const hash = await hashSecret(`${cleanEmail}:${password}`);
+    return hash === record.hash;
+  }
+
+  public async updatePasswordLocal(
+    email: string,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<void> {
+    const cleanEmail = email.trim().toLowerCase();
+    const creds = this.get<Record<string, { uid: string; hash: string }>>(KEYS.CREDENTIALS, {});
+    const record = creds[cleanEmail];
+    if (!record) {
+      throw new Error('Password change is available for email/password accounts.');
+    }
+    const currHash = await hashSecret(`${cleanEmail}:${currentPassword}`);
+    if (currHash !== record.hash) {
+      throw new Error('Current password is incorrect.');
+    }
+    creds[cleanEmail] = { uid: record.uid, hash: await hashSecret(`${cleanEmail}:${newPassword}`) };
+    this.set(KEYS.CREDENTIALS, creds);
+  }
+
+  public async upsertAuthenticatedUser(profile: {
+    uid: string;
+    email: string;
+    displayName?: string;
+    photoURL?: string | null;
+    emailVerified?: boolean;
+    provider: 'password' | 'google.com' | 'apple.com';
+  }): Promise<User> {
+    let user: User | null = null;
+
+    // Fetch from Firestore first when cloud is active
+    if (this.isCloudActive(profile.uid) && db) {
+      try {
+        const snap = await getDoc(doc(db, 'users', profile.uid));
+        const privSnap = await getDoc(doc(db, 'users', profile.uid, 'private', 'account'));
+        if (snap.exists()) {
+          const pubData = snap.data() as Partial<User>;
+          const privData = privSnap.exists() ? (privSnap.data() as { email?: string }) : {};
+          user = {
+            ...this.buildNewUser(profile),
+            ...pubData,
+            email: privData.email || profile.email,
+            emailVerified: profile.emailVerified ?? pubData.emailVerified,
+            settings: {
+              appearance: {
+                ...DEFAULT_USER_SETTINGS.appearance,
+                ...(pubData.settings?.appearance || {}),
+              },
+              privacy: {
+                ...DEFAULT_USER_SETTINGS.privacy,
+                ...(pubData.settings?.privacy || {}),
+              },
+              notifications: {
+                ...DEFAULT_USER_SETTINGS.notifications,
+                ...(pubData.settings?.notifications || {}),
+              },
+            },
+            avatarConfig: {
+              ...DEFAULT_AVATAR_CONFIG,
+              ...(pubData.avatarConfig || {}),
+            },
+          };
+        }
+      } catch {
+        // Fallback to local cache
+      }
+    }
+
+    const users = this.get<User[]>(KEYS.USERS, []);
+    if (!user) {
+      user =
+        users.find((u) => u.uid === profile.uid) ||
+        users.find((u) => u.email.toLowerCase() === profile.email.toLowerCase()) ||
+        this.buildNewUser(profile);
+    }
+
+    if (profile.emailVerified) {
+      user.emailVerified = true;
+    }
+
+    const exists = users.some((u) => u.uid === user!.uid);
+    this.set(
+      KEYS.USERS,
+      exists ? users.map((u) => (u.uid === user!.uid ? user! : u)) : [...users, user]
+    );
+    this.setSessionUid(user.uid);
+
+    // Ensure user doc + private account doc exist in Firestore
+    if (this.isCloudActive(user.uid) && db) {
+      const { email, ...publicDoc } = user;
+      setDoc(doc(db, 'users', user.uid), publicDoc, { merge: true }).catch(() => {});
+      setDoc(
+        doc(db, 'users', user.uid, 'private', 'account'),
+        { email, updatedAt: new Date().toISOString() },
+        { merge: true }
+      ).catch(() => {});
+    }
+
+    return user;
+  }
+
+  public signOutLocal(): void {
+    this.setSessionUid(null);
+  }
+
+  // Silent Always-On Real-Time Firestore Subscriptions
+  public subscribeRealtime(uid: string, cb: RealtimeSubscriptions): Unsubscribe {
+    if (!this.isCloudActive(uid) || !db) {
       return () => {};
     }
 
     const unsubs: Unsubscribe[] = [];
-    const pendingMap = new Map<string, boolean>();
-
-    const updateSyncIndicator = (key: string, hasPending: boolean, fromCache: boolean) => {
-      pendingMap.set(key, hasPending);
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        callbacks.onSyncStateChange('offline');
-        return;
-      }
-      const anyPending = Array.from(pendingMap.values()).some(Boolean);
-      callbacks.onSyncStateChange(anyPending ? 'syncing' : fromCache ? 'synced' : 'synced');
-    };
 
     try {
-      // 1. Closet items
-      const closetQ = query(
-        collection(db, 'closet_items'),
-        where('userId', '==', uid),
-        orderBy('createdAt', 'desc')
+      // User profile
+      unsubs.push(
+        onSnapshot(doc(db, 'users', uid), (snap) => {
+          if (snap.exists()) {
+            const current = this.getUserByUid(uid);
+            const merged = { ...(current || {}), ...(snap.data() as Partial<User>) } as User;
+            this.persistUserLocal(merged);
+            cb.onUserUpdated(merged);
+          }
+        })
       );
+
+      // Closet items
       unsubs.push(
         onSnapshot(
-          closetQ,
-          { includeMetadataChanges: true },
+          query(collection(db, 'closet_items'), where('userId', '==', uid), orderBy('createdAt', 'desc')),
           (snap) => {
             const list = snap.docs.map((d) => d.data() as ClosetItem);
-            callbacks.onClosetItems(list);
-            updateSyncIndicator('closet', snap.metadata.hasPendingWrites, snap.metadata.fromCache);
+            this.replaceUserScopedLocal(KEYS.CLOSET, uid, 'userId', list);
+            cb.onClosetItems(list);
           },
-          (err) => console.warn('Closet snapshot notice:', err)
+          () => {}
         )
       );
 
-      // 2. Outfits
-      const outfitsQ = query(
-        collection(db, 'outfits'),
-        where('userId', '==', uid),
-        orderBy('createdAt', 'desc')
-      );
+      // Outfits
       unsubs.push(
         onSnapshot(
-          outfitsQ,
-          { includeMetadataChanges: true },
+          query(collection(db, 'outfits'), where('userId', '==', uid), orderBy('createdAt', 'desc')),
           (snap) => {
             const list = snap.docs.map((d) => d.data() as Outfit);
-            callbacks.onOutfits(list);
-            updateSyncIndicator('outfits', snap.metadata.hasPendingWrites, snap.metadata.fromCache);
+            this.replaceUserScopedLocal(KEYS.OUTFITS, uid, 'userId', list);
+            cb.onOutfits(list);
           },
-          (err) => console.warn('Outfits snapshot notice:', err)
+          () => {}
         )
       );
 
-      // 3. Journal entries
-      const journalsQ = query(
-        collection(db, 'journal_entries'),
-        where('userId', '==', uid),
-        orderBy('date', 'desc')
-      );
+      // Journal entries
       unsubs.push(
         onSnapshot(
-          journalsQ,
-          { includeMetadataChanges: true },
+          query(collection(db, 'journal_entries'), where('userId', '==', uid), orderBy('date', 'desc')),
           (snap) => {
             const list = snap.docs.map((d) => d.data() as JournalEntry);
-            callbacks.onJournals(list);
-            updateSyncIndicator('journals', snap.metadata.hasPendingWrites, snap.metadata.fromCache);
+            this.replaceUserScopedLocal(KEYS.JOURNALS, uid, 'userId', list);
+            cb.onJournals(list);
           },
-          (err) => console.warn('Journals snapshot notice:', err)
+          () => {}
         )
       );
 
-      // 4. Insights
-      const insightsQ = query(
-        collection(db, 'insights'),
-        where('userId', '==', uid),
-        orderBy('generatedAt', 'desc')
-      );
+      // Public social feed posts
       unsubs.push(
         onSnapshot(
-          insightsQ,
-          { includeMetadataChanges: true },
-          (snap) => {
-            const list = snap.docs.map((d) => d.data() as Insight);
-            callbacks.onInsights(list);
-            updateSyncIndicator('insights', snap.metadata.hasPendingWrites, snap.metadata.fromCache);
-          },
-          (err) => console.warn('Insights snapshot notice:', err)
-        )
-      );
-
-      // 5. Public social feed posts
-      const postsQ = query(collection(db, 'posts'), orderBy('createdAt', 'desc'));
-      unsubs.push(
-        onSnapshot(
-          postsQ,
-          { includeMetadataChanges: true },
+          query(
+            collection(db, 'posts'),
+            where('visibility', '==', 'everyone'),
+            orderBy('createdAt', 'desc')
+          ),
           (snap) => {
             const list = snap.docs.map((d) => d.data() as Post);
-            callbacks.onPosts(list);
-            updateSyncIndicator('posts', snap.metadata.hasPendingWrites, snap.metadata.fromCache);
+            if (list.length > 0) {
+              this.set(KEYS.POSTS, list);
+              cb.onPosts(this.getVisibleFeedPosts(uid));
+            }
           },
-          (err) => console.warn('Posts snapshot notice:', err)
+          () => {}
         )
       );
 
-      // 6. Retailers
-      const retailersQ = query(collection(db, 'retailers'));
+      // Notifications subcollection
       unsubs.push(
         onSnapshot(
-          retailersQ,
+          query(
+            collection(db, 'users', uid, 'notifications'),
+            orderBy('createdAt', 'desc')
+          ),
+          (snap) => {
+            const list = snap.docs.map((d) => d.data() as NotificationItem);
+            this.replaceUserScopedLocal(KEYS.NOTIFICATIONS, uid, 'recipientId', list);
+            cb.onNotifications(list);
+          },
+          () => {}
+        )
+      );
+
+      // Bookmarks subcollection
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'users', uid, 'bookmarks'),
+          (snap) => {
+            const list = snap.docs.map((d) => d.data() as BookmarkItem);
+            const map = this.get<Record<string, BookmarkItem[]>>(KEYS.BOOKMARKS, {});
+            map[uid] = list;
+            this.set(KEYS.BOOKMARKS, map);
+            cb.onBookmarks(list);
+          },
+          () => {}
+        )
+      );
+
+      // Pending Follow Requests
+      unsubs.push(
+        onSnapshot(
+          query(
+            collection(db, 'follow_requests'),
+            where('targetId', '==', uid),
+            where('status', '==', 'pending'),
+            orderBy('createdAt', 'desc')
+          ),
+          (snap) => {
+            const list = snap.docs.map((d) => d.data() as FollowRequestRecord);
+            cb.onFollowRequests(list);
+          },
+          () => {}
+        )
+      );
+
+      // Retailers
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'retailers'),
           (snap) => {
             const list = snap.docs
               .map((d) => d.data() as Retailer)
               .sort((a, b) => a.priorityOrder - b.priorityOrder);
             if (list.length > 0) {
-              this.set(STORAGE_KEYS.RETAILERS, list);
-              callbacks.onRetailers(list);
+              this.set(KEYS.RETAILERS, list);
+              cb.onRetailers(list);
             }
           },
-          (err) => console.warn('Retailers snapshot notice:', err)
+          () => {}
         )
       );
-    } catch (err) {
-      console.warn('Cloud subscription init error:', err);
+    } catch {
+      // Silent fallback
     }
 
-    return () => {
-      unsubs.forEach((u) => u());
-    };
+    return () => unsubs.forEach((u) => u());
   }
 
-  /**
-   * One-time safe migration helper: detects legacy localStorage MEFE data when a user
-   * signs in to Firebase, uploads images as WebP to Storage, writes docs to Firestore,
-   * and clears legacy user keys ONLY after cloud confirmation.
-   */
-  public async migrateLegacyLocalDataToCloud(uid: string): Promise<{ migratedCount: number }> {
-    if (!this.isCloudActiveForUser(uid) || !db) return { migratedCount: 0 };
-    const flagKey = `${STORAGE_KEYS.MIGRATED_PREFIX}${uid}`;
-    if (localStorage.getItem(flagKey) === 'true') return { migratedCount: 0 };
-
-    const localCloset = this.get<ClosetItem[]>(STORAGE_KEYS.CLOSET, []).filter(
-      (i) => i.userId === uid
-    );
-    const localOutfits = this.get<Outfit[]>(STORAGE_KEYS.OUTFITS, []).filter(
-      (o) => o.userId === uid
-    );
-    const localJournals = this.get<JournalEntry[]>(STORAGE_KEYS.JOURNALS, []).filter(
-      (j) => j.userId === uid
-    );
-
-    if (localCloset.length === 0 && localOutfits.length === 0 && localJournals.length === 0) {
-      localStorage.setItem(flagKey, 'true');
-      return { migratedCount: 0 };
-    }
-
-    let migratedCount = 0;
-    const batch = writeBatch(db);
-
-    for (const item of localCloset) {
-      let imageUrl = item.imageUrl;
-      let storagePath = item.storagePath || null;
-      if (imageUrl && imageUrl.startsWith('data:image/')) {
-        try {
-          const compressed = await compressImageToWebP(imageUrl, 1400, 0.82);
-          const uploaded = await uploadImageToStorage(
-            compressed.blob,
-            `users/${uid}/closet/${item.itemId}.webp`,
-            compressed.dataUrl
-          );
-          imageUrl = uploaded.downloadUrl;
-          storagePath = uploaded.storagePath;
-        } catch {
-          // Keep original URL if compression fails
-        }
-      }
-      batch.set(doc(db, 'closet_items', item.itemId), {
-        ...item,
-        imageUrl,
-        storagePath,
-      });
-      migratedCount++;
-    }
-
-    for (const outfit of localOutfits) {
-      batch.set(doc(db, 'outfits', outfit.outfitId), outfit);
-      migratedCount++;
-    }
-
-    for (const journal of localJournals) {
-      batch.set(doc(db, 'journal_entries', journal.journalId), journal);
-      migratedCount++;
-    }
-
-    await batch.commit();
-
-    // Clear migrated user's legacy localStorage entries ONLY after cloud commit succeeded
-    this.set(
-      STORAGE_KEYS.CLOSET,
-      this.get<ClosetItem[]>(STORAGE_KEYS.CLOSET, DEFAULT_CLOSET).filter((i) => i.userId !== uid)
-    );
-    this.set(
-      STORAGE_KEYS.OUTFITS,
-      this.get<Outfit[]>(STORAGE_KEYS.OUTFITS, DEFAULT_OUTFITS).filter((o) => o.userId !== uid)
-    );
-    this.set(
-      STORAGE_KEYS.JOURNALS,
-      this.get<JournalEntry[]>(STORAGE_KEYS.JOURNALS, DEFAULT_JOURNALS).filter(
-        (j) => j.userId !== uid
-      )
-    );
-    localStorage.setItem(flagKey, 'true');
-
-    return { migratedCount };
+  private replaceUserScopedLocal<T extends object>(
+    key: string,
+    uid: string,
+    ownerField: keyof T,
+    nextUserDocs: T[]
+  ) {
+    const all = this.get<T[]>(key, []);
+    const others = all.filter((d) => String(d[ownerField]) !== uid);
+    this.set(key, [...nextUserDocs, ...others]);
   }
 
-  // User management
-  public getCurrentUser(): User {
-    const users = this.get<User[]>(STORAGE_KEYS.USERS, DEFAULT_USERS);
-    const currentId = this.get<string>(STORAGE_KEYS.CURRENT_USER_ID, 'user_camille');
-    const user = users.find((u) => u.uid === currentId);
-    return user || users[0] || DEFAULT_USERS[0];
+  private persistUserLocal(user: User): void {
+    const users = this.get<User[]>(KEYS.USERS, []);
+    const exists = users.some((u) => u.uid === user.uid);
+    this.set(KEYS.USERS, exists ? users.map((u) => (u.uid === user.uid ? user : u)) : [...users, user]);
   }
 
-  public switchUser(uid: string): User {
-    this.set(STORAGE_KEYS.CURRENT_USER_ID, uid);
-    return this.getCurrentUser();
-  }
-
+  // Users & Atomic Unique @username Registry
   public getAllUsers(): User[] {
-    return this.get<User[]>(STORAGE_KEYS.USERS, DEFAULT_USERS);
+    return this.get<User[]>(KEYS.USERS, []);
   }
 
-  public updateUser(user: User): void {
-    const existing = this.getAllUsers();
-    const exists = existing.some((u) => u.uid === user.uid);
-    const users = exists
-      ? existing.map((u) => (u.uid === user.uid ? user : u))
-      : [...existing, user];
-    this.set(STORAGE_KEYS.USERS, users);
+  public getUserByUid(uid: string): User | null {
+    return this.getAllUsers().find((u) => u.uid === uid) || null;
+  }
 
-    if (this.isCloudActiveForUser(user.uid) && db) {
-      // Exclude admin-protected fields when a regular user updates their own profile
-      const { role: _r, isPremium: _p, status: _s, permissions: _perm, ...safeProfile } = user;
+  public getUserByUsername(username: string): User | null {
+    const clean = username.trim().toLowerCase().replace(/^@/, '');
+    return this.getAllUsers().find((u) => u.usernameLower === clean) || null;
+  }
+
+  public async isUsernameAvailable(handle: string, currentUid?: string): Promise<boolean> {
+    const lower = handle.trim().toLowerCase().replace(/^@/, '');
+    if (!USERNAME_REGEX.test(lower)) return false;
+
+    if (this.isCloudActive() && db) {
+      try {
+        const snap = await getDoc(doc(db, 'usernames', lower));
+        if (snap.exists()) {
+          return snap.data()?.uid === currentUid;
+        }
+        return true;
+      } catch {
+        // Fallback to local registry
+      }
+    }
+
+    const registry = this.get<Record<string, string>>(KEYS.USERNAMES, {});
+    const owner = registry[lower];
+    return !owner || owner === currentUid;
+  }
+
+  public async claimOrChangeUsername(user: User, rawHandle: string): Promise<User> {
+    const clean = rawHandle.trim().replace(/^@/, '');
+    const lower = clean.toLowerCase();
+    if (!USERNAME_REGEX.test(lower)) {
+      throw new Error('Username must be 3–24 characters using letters, numbers, underscores, or periods.');
+    }
+
+    const oldLower = user.usernameLower;
+
+    if (this.isCloudActive(user.uid) && db) {
+      const firestore = db;
+      await runTransaction(firestore, async (tx) => {
+        const newRef = doc(firestore, 'usernames', lower);
+        const newSnap = await tx.get(newRef);
+        if (newSnap.exists() && newSnap.data()?.uid !== user.uid) {
+          throw new Error(`@${lower} is already taken.`);
+        }
+        tx.set(newRef, { uid: user.uid, createdAt: new Date().toISOString() });
+        if (oldLower && oldLower !== lower) {
+          tx.delete(doc(firestore, 'usernames', oldLower));
+        }
+        tx.set(
+          doc(firestore, 'users', user.uid),
+          { username: clean, usernameLower: lower, updatedAt: new Date().toISOString() },
+          { merge: true }
+        );
+      });
+    } else {
+      const registry = this.get<Record<string, string>>(KEYS.USERNAMES, {});
+      if (registry[lower] && registry[lower] !== user.uid) {
+        throw new Error(`@${lower} is already taken.`);
+      }
+      if (oldLower && oldLower !== lower) {
+        delete registry[oldLower];
+      }
+      registry[lower] = user.uid;
+      this.set(KEYS.USERNAMES, registry);
+    }
+
+    const updated: User = {
+      ...user,
+      username: clean,
+      usernameLower: lower,
+      updatedAt: new Date().toISOString(),
+    };
+    this.persistUserLocal(updated);
+    return updated;
+  }
+
+  public updateUserProfile(user: User): User {
+    const updated: User = {
+      ...user,
+      displayName: user.displayName.trim().slice(0, 40),
+      displayNameLower: user.displayName.trim().toLowerCase(),
+      bio: (user.bio || '').slice(0, 200),
+      pronouns: user.pronouns ? user.pronouns.trim().slice(0, 25) : null,
+      location: user.location ? user.location.trim().slice(0, 50) : null,
+      styleVibes: (user.styleVibes || []).slice(0, 6),
+      updatedAt: new Date().toISOString(),
+    };
+    this.persistUserLocal(updated);
+
+    if (this.isCloudActive(updated.uid) && db) {
+      const {
+        email,
+        role: _r,
+        isPremium: _p,
+        status: _s,
+        ...safePublicFields
+      } = updated;
+      setDoc(doc(db, 'users', updated.uid), safePublicFields, { merge: true }).catch(() => {});
       setDoc(
-        doc(db, 'users', user.uid),
-        { ...safeProfile, updatedAt: new Date().toISOString() },
+        doc(db, 'users', updated.uid, 'private', 'account'),
+        { email, notifications: updated.settings.notifications, updatedAt: updated.updatedAt },
         { merge: true }
-      ).catch((err) => console.warn('Firestore user profile sync notice:', err));
+      ).catch(() => {});
     }
+    return updated;
   }
 
-  // Closet
-  public getClosetItems(userId?: string): ClosetItem[] {
-    const all = this.get<ClosetItem[]>(STORAGE_KEYS.CLOSET, DEFAULT_CLOSET);
-    if (!userId) return all;
-    if (userId === 'user_camille') {
-      const demoItems = all.filter((item) => item.userId === 'user_camille');
-      return demoItems.length > 0 ? demoItems : DEFAULT_CLOSET;
+  // Admin-only user mutation (local cache mirror; cloud enforces via adminSetUserClaims)
+  public updateUserAsAdmin(target: User): void {
+    this.persistUserLocal({ ...target, updatedAt: new Date().toISOString() });
+  }
+
+  // Deterministic Streak Calculator
+  private recalculateStreak(uid: string): { streakCount: number; lastCheckInDate: string | null } {
+    const journals = this.getJournals(uid);
+    const outfits = this.getOutfits(uid);
+    const activeDates = new Set<string>();
+    journals.forEach((j) => activeDates.add(j.date));
+    outfits.forEach((o) => (o.scheduledDates || []).forEach((d) => activeDates.add(d)));
+
+    const sortedDates = Array.from(activeDates).sort((a, b) => (a > b ? -1 : 1));
+    const lastCheckInDate = sortedDates[0] || null;
+
+    let streak = 0;
+    const cursor = new Date();
+    for (let i = 0; i < 365; i++) {
+      const key = getLocalDateKey(cursor);
+      if (activeDates.has(key)) {
+        streak++;
+        cursor.setDate(cursor.getDate() - 1);
+      } else if (i === 0) {
+        cursor.setDate(cursor.getDate() - 1);
+      } else {
+        break;
+      }
     }
-    return all.filter((item) => item.userId === userId);
+
+    const user = this.getUserByUid(uid);
+    if (user) {
+      this.updateUserProfile({ ...user, streakCount: streak, lastCheckInDate });
+    }
+    return { streakCount: streak, lastCheckInDate };
+  }
+
+  // Closet Items
+  public getClosetItems(userId: string): ClosetItem[] {
+    return this.get<ClosetItem[]>(KEYS.CLOSET, []).filter((i) => i.userId === userId);
   }
 
   public addClosetItem(item: ClosetItem): void {
-    const items = this.get<ClosetItem[]>(STORAGE_KEYS.CLOSET, DEFAULT_CLOSET);
-    this.set(STORAGE_KEYS.CLOSET, [item, ...items]);
-
-    if (this.isCloudActiveForUser(item.userId) && db) {
-      setDoc(doc(db, 'closet_items', item.itemId), item).catch((err) =>
-        console.warn('Firestore addClosetItem notice:', err)
-      );
+    const all = this.get<ClosetItem[]>(KEYS.CLOSET, []);
+    this.set(KEYS.CLOSET, [item, ...all]);
+    if (this.isCloudActive(item.userId) && db) {
+      setDoc(doc(db, 'closet_items', item.itemId), item).catch(() => {});
     }
   }
 
   public updateClosetItem(item: ClosetItem): void {
-    const items = this.get<ClosetItem[]>(STORAGE_KEYS.CLOSET, DEFAULT_CLOSET).map((i) =>
+    const all = this.get<ClosetItem[]>(KEYS.CLOSET, []).map((i) =>
       i.itemId === item.itemId ? item : i
     );
-    this.set(STORAGE_KEYS.CLOSET, items);
-
-    if (this.isCloudActiveForUser(item.userId) && db) {
-      setDoc(doc(db, 'closet_items', item.itemId), item, { merge: true }).catch((err) =>
-        console.warn('Firestore updateClosetItem notice:', err)
-      );
+    this.set(KEYS.CLOSET, all);
+    if (this.isCloudActive(item.userId) && db) {
+      setDoc(doc(db, 'closet_items', item.itemId), item, { merge: true }).catch(() => {});
     }
   }
 
   public deleteClosetItem(itemId: string): void {
-    const all = this.get<ClosetItem[]>(STORAGE_KEYS.CLOSET, DEFAULT_CLOSET);
+    const all = this.get<ClosetItem[]>(KEYS.CLOSET, []);
     const target = all.find((i) => i.itemId === itemId);
     this.set(
-      STORAGE_KEYS.CLOSET,
+      KEYS.CLOSET,
       all.filter((i) => i.itemId !== itemId)
     );
-
-    if (target?.storagePath) {
-      deleteStorageFileByPath(target.storagePath);
-    }
-    if (target?.transparentStoragePath) {
-      deleteStorageFileByPath(target.transparentStoragePath);
-    }
-
-    if (this.isCloudActiveForUser(target?.userId) && db) {
-      deleteDoc(doc(db, 'closet_items', itemId)).catch((err) =>
-        console.warn('Firestore deleteClosetItem notice:', err)
-      );
+    if (target?.storagePath) deleteStorageFileByPath(target.storagePath);
+    if (target?.transparentStoragePath) deleteStorageFileByPath(target.transparentStoragePath);
+    if (this.isCloudActive(target?.userId) && db) {
+      deleteDoc(doc(db, 'closet_items', itemId)).catch(() => {});
     }
   }
 
   // Outfits
-  public getOutfits(userId?: string): Outfit[] {
-    const all = this.get<Outfit[]>(STORAGE_KEYS.OUTFITS, DEFAULT_OUTFITS);
-    if (!userId) return all;
-    if (userId === 'user_camille') {
-      const demoOutfits = all.filter((o) => o.userId === 'user_camille');
-      return demoOutfits.length > 0 ? demoOutfits : DEFAULT_OUTFITS;
-    }
-    return all.filter((o) => o.userId === userId);
+  public getOutfits(userId: string): Outfit[] {
+    return this.get<Outfit[]>(KEYS.OUTFITS, []).filter((o) => o.userId === userId);
+  }
+
+  public getPublicLookbookOutfits(userId: string): Outfit[] {
+    return this.getOutfits(userId).filter((o) => o.isPublicLookbook);
   }
 
   public addOutfit(outfit: Outfit): void {
-    const outfits = this.get<Outfit[]>(STORAGE_KEYS.OUTFITS, DEFAULT_OUTFITS);
-    this.set(STORAGE_KEYS.OUTFITS, [outfit, ...outfits]);
-
-    if (this.isCloudActiveForUser(outfit.userId) && db) {
-      setDoc(doc(db, 'outfits', outfit.outfitId), outfit).catch((err) =>
-        console.warn('Firestore addOutfit notice:', err)
-      );
+    const all = this.get<Outfit[]>(KEYS.OUTFITS, []);
+    this.set(KEYS.OUTFITS, [outfit, ...all]);
+    if (this.isCloudActive(outfit.userId) && db) {
+      setDoc(doc(db, 'outfits', outfit.outfitId), outfit).catch(() => {});
     }
+    this.recalculateStreak(outfit.userId);
   }
 
   public updateOutfit(outfit: Outfit): void {
-    const outfits = this.get<Outfit[]>(STORAGE_KEYS.OUTFITS, DEFAULT_OUTFITS).map((o) =>
+    const all = this.get<Outfit[]>(KEYS.OUTFITS, []).map((o) =>
       o.outfitId === outfit.outfitId ? outfit : o
     );
-    this.set(STORAGE_KEYS.OUTFITS, outfits);
-
-    if (this.isCloudActiveForUser(outfit.userId) && db) {
-      setDoc(doc(db, 'outfits', outfit.outfitId), outfit, { merge: true }).catch((err) =>
-        console.warn('Firestore updateOutfit notice:', err)
-      );
+    this.set(KEYS.OUTFITS, all);
+    if (this.isCloudActive(outfit.userId) && db) {
+      setDoc(doc(db, 'outfits', outfit.outfitId), outfit, { merge: true }).catch(() => {});
     }
+    this.recalculateStreak(outfit.userId);
   }
 
   public deleteOutfit(outfitId: string): void {
-    const all = this.get<Outfit[]>(STORAGE_KEYS.OUTFITS, DEFAULT_OUTFITS);
+    const all = this.get<Outfit[]>(KEYS.OUTFITS, []);
     const target = all.find((o) => o.outfitId === outfitId);
     this.set(
-      STORAGE_KEYS.OUTFITS,
+      KEYS.OUTFITS,
       all.filter((o) => o.outfitId !== outfitId)
     );
-
-    if (target?.previewStoragePath) {
-      deleteStorageFileByPath(target.previewStoragePath);
-    }
-
-    if (this.isCloudActiveForUser(target?.userId) && db) {
-      deleteDoc(doc(db, 'outfits', outfitId)).catch((err) =>
-        console.warn('Firestore deleteOutfit notice:', err)
-      );
+    if (target?.previewStoragePath) deleteStorageFileByPath(target.previewStoragePath);
+    if (this.isCloudActive(target?.userId) && db) {
+      deleteDoc(doc(db, 'outfits', outfitId)).catch(() => {});
     }
   }
 
-  // Journals
-  public getJournals(userId?: string): JournalEntry[] {
-    const all = this.get<JournalEntry[]>(STORAGE_KEYS.JOURNALS, DEFAULT_JOURNALS);
-    const sorted = [...all].sort(
-      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-    );
-    if (!userId) return sorted;
-    return sorted.filter((j) => j.userId === userId);
+  // Mood Journal Entries (Zero AI fields)
+  public getJournals(userId: string): JournalEntry[] {
+    return this.get<JournalEntry[]>(KEYS.JOURNALS, [])
+      .filter((j) => j.userId === userId)
+      .sort((a, b) => (a.date > b.date ? -1 : 1));
   }
 
   public saveJournalEntry(entry: JournalEntry): void {
-    const journals = this.get<JournalEntry[]>(STORAGE_KEYS.JOURNALS, DEFAULT_JOURNALS);
-    const existingIndex = journals.findIndex(
-      (j) =>
-        j.journalId === entry.journalId ||
-        (j.userId === entry.userId && j.date === entry.date)
+    const all = this.get<JournalEntry[]>(KEYS.JOURNALS, []);
+    const idx = all.findIndex(
+      (j) => j.journalId === entry.journalId || (j.userId === entry.userId && j.date === entry.date)
     );
-    const isNew = existingIndex < 0;
+    const isNew = idx < 0;
+    const cleanEntry: JournalEntry = {
+      ...entry,
+      updatedAt: new Date().toISOString(),
+    };
 
-    if (existingIndex >= 0) {
-      journals[existingIndex] = { ...entry, updatedAt: new Date().toISOString() };
-      this.set(STORAGE_KEYS.JOURNALS, journals);
+    if (idx >= 0) {
+      all[idx] = cleanEntry;
+      this.set(KEYS.JOURNALS, all);
     } else {
-      this.set(STORAGE_KEYS.JOURNALS, [entry, ...journals]);
+      this.set(KEYS.JOURNALS, [cleanEntry, ...all]);
     }
 
-    if (this.isCloudActiveForUser(entry.userId) && db) {
-      setDoc(doc(db, 'journal_entries', entry.journalId), entry, { merge: true }).catch((err) =>
-        console.warn('Firestore saveJournal notice:', err)
+    if (this.isCloudActive(entry.userId) && db) {
+      setDoc(doc(db, 'journal_entries', cleanEntry.journalId), cleanEntry, { merge: true }).catch(
+        () => {}
       );
     }
 
-    // Increment wear counts on newly logged worn items
-    if (isNew && entry.wornItemIds && entry.wornItemIds.length > 0) {
-      const closet = this.get<ClosetItem[]>(STORAGE_KEYS.CLOSET, DEFAULT_CLOSET);
+    // Increment real wear counts on newly logged worn items
+    if (isNew && entry.wornItemIds.length > 0) {
+      const closet = this.get<ClosetItem[]>(KEYS.CLOSET, []);
       const updatedCloset = closet.map((item) => {
-        if (entry.wornItemIds.includes(item.itemId)) {
+        if (item.userId === entry.userId && entry.wornItemIds.includes(item.itemId)) {
           const next = {
             ...item,
             wearCount: item.wearCount + 1,
             lastWornAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
           };
-          if (this.isCloudActiveForUser(item.userId) && db) {
+          if (this.isCloudActive(item.userId) && db) {
             setDoc(doc(db, 'closet_items', item.itemId), next, { merge: true }).catch(() => {});
           }
           return next;
         }
         return item;
       });
-      this.set(STORAGE_KEYS.CLOSET, updatedCloset);
+      this.set(KEYS.CLOSET, updatedCloset);
     }
+
+    this.recalculateStreak(entry.userId);
   }
 
   public deleteJournalEntry(journalId: string): void {
-    const all = this.get<JournalEntry[]>(STORAGE_KEYS.JOURNALS, DEFAULT_JOURNALS);
+    const all = this.get<JournalEntry[]>(KEYS.JOURNALS, []);
     const target = all.find((j) => j.journalId === journalId);
     this.set(
-      STORAGE_KEYS.JOURNALS,
+      KEYS.JOURNALS,
       all.filter((j) => j.journalId !== journalId)
     );
-
-    if (this.isCloudActiveForUser(target?.userId) && db) {
-      deleteDoc(doc(db, 'journal_entries', journalId)).catch((err) =>
-        console.warn('Firestore deleteJournal notice:', err)
-      );
+    if (this.isCloudActive(target?.userId) && db) {
+      deleteDoc(doc(db, 'journal_entries', journalId)).catch(() => {});
     }
+    if (target) this.recalculateStreak(target.userId);
   }
 
-  // Insights
-  public getInsights(userId?: string): Insight[] {
-    const all = this.get<Insight[]>(STORAGE_KEYS.INSIGHTS, [DEFAULT_INSIGHT]);
-    if (!userId) return all;
-    if (userId === 'user_camille') {
-      const demoInsights = all.filter((i) => i.userId === 'user_camille');
-      return demoInsights.length > 0 ? demoInsights : [DEFAULT_INSIGHT];
-    }
-    return all.filter((i) => i.userId === userId);
+  // Posts, Likes, Comments, Bookmarks
+  public getAllPosts(): Post[] {
+    return this.get<Post[]>(KEYS.POSTS, []).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
   }
 
-  public saveInsight(insight: Insight): void {
-    const insights = this.get<Insight[]>(STORAGE_KEYS.INSIGHTS, [DEFAULT_INSIGHT]);
-    this.set(STORAGE_KEYS.INSIGHTS, [insight, ...insights]);
+  public getVisibleFeedPosts(viewerUid: string): Post[] {
+    const blocked = new Set(this.getBlockedUsers(viewerUid).map((b) => b.targetUid));
+    const muted = new Set(this.getMutedUsers(viewerUid).map((m) => m.targetUid));
+    const following = new Set(this.getFollowing(viewerUid).map((f) => f.followingId));
+    const bookmarks = new Set(this.getBookmarks(viewerUid).map((b) => b.postId));
+
+    return this.getAllPosts()
+      .filter((p) => {
+        if (blocked.has(p.authorId) || muted.has(p.authorId)) return false;
+        if (p.authorId === viewerUid) return true;
+        if (p.visibility === 'everyone') return true;
+        if (p.visibility === 'followers' && following.has(p.authorId)) return true;
+        return false;
+      })
+      .map((p) => ({
+        ...p,
+        likedByMe: (p.likes || []).some((l) => l.userId === viewerUid),
+        bookmarkedByMe: bookmarks.has(p.postId),
+      }));
   }
 
-  // Social Posts
-  public getPosts(): Post[] {
-    return this.get<Post[]>(STORAGE_KEYS.POSTS, DEFAULT_POSTS);
+  public getUserProfilePosts(targetUid: string, viewerUid: string): Post[] {
+    const following = new Set(this.getFollowing(viewerUid).map((f) => f.followingId));
+    const bookmarks = new Set(this.getBookmarks(viewerUid).map((b) => b.postId));
+    return this.getAllPosts()
+      .filter((p) => {
+        if (p.authorId !== targetUid) return false;
+        if (targetUid === viewerUid) return true;
+        if (p.visibility === 'everyone') return true;
+        if (p.visibility === 'followers' && following.has(targetUid)) return true;
+        return false;
+      })
+      .map((p) => ({
+        ...p,
+        likedByMe: (p.likes || []).some((l) => l.userId === viewerUid),
+        bookmarkedByMe: bookmarks.has(p.postId),
+      }));
   }
 
   public addPost(post: Post): void {
-    const posts = this.getPosts();
-    this.set(STORAGE_KEYS.POSTS, [post, ...posts]);
+    const all = this.getAllPosts();
+    this.set(KEYS.POSTS, [post, ...all]);
 
-    if (this.isCloudActiveForUser(post.authorId) && db) {
-      setDoc(doc(db, 'posts', post.postId), post).catch((err) =>
-        console.warn('Firestore addPost notice:', err)
-      );
+    const author = this.getUserByUid(post.authorId);
+    if (author) {
+      this.updateUserProfile({ ...author, postsCount: author.postsCount + 1 });
+    }
+
+    if (this.isCloudActive(post.authorId) && db) {
+      setDoc(doc(db, 'posts', post.postId), post).catch(() => {});
     }
   }
 
-  public toggleLike(postId: string, userId: string): Post | null {
-    const posts = this.getPosts();
-    const post = posts.find((p) => p.postId === postId);
-    if (!post) return null;
+  public editPostCaption(postId: string, caption: string): void {
+    const now = new Date().toISOString();
+    const all = this.getAllPosts().map((p) =>
+      p.postId === postId ? { ...p, caption: caption.trim().slice(0, 500), editedAt: now } : p
+    );
+    this.set(KEYS.POSTS, all);
+    const updated = all.find((p) => p.postId === postId);
+    if (updated && this.isCloudActive(updated.authorId) && db) {
+      setDoc(
+        doc(db, 'posts', postId),
+        { caption: updated.caption, editedAt: now },
+        { merge: true }
+      ).catch(() => {});
+    }
+  }
 
+  public deletePost(postId: string): void {
+    const all = this.getAllPosts();
+    const target = all.find((p) => p.postId === postId);
+    this.set(
+      KEYS.POSTS,
+      all.filter((p) => p.postId !== postId)
+    );
+    if (target?.mediaStoragePath) deleteStorageFileByPath(target.mediaStoragePath);
+    if (target) {
+      const author = this.getUserByUid(target.authorId);
+      if (author) {
+        this.updateUserProfile({ ...author, postsCount: Math.max(0, author.postsCount - 1) });
+      }
+      if (this.isCloudActive(target.authorId) && db) {
+        deleteDoc(doc(db, 'posts', postId)).catch(() => {});
+      }
+    }
+  }
+
+  public toggleLike(postId: string, actor: User): void {
+    const all = this.getAllPosts();
+    const post = all.find((p) => p.postId === postId);
+    if (!post) return;
     if (!post.likes) post.likes = [];
-    const existingIndex = post.likes.findIndex((l) => l.userId === userId);
-    const likedNow = existingIndex < 0;
+    const idx = post.likes.findIndex((l) => l.userId === actor.uid);
+    const likedNow = idx < 0;
 
-    if (existingIndex >= 0) {
-      post.likes.splice(existingIndex, 1);
-      post.likedByMe = false;
+    if (likedNow) {
+      post.likes.push({ userId: actor.uid, createdAt: new Date().toISOString() });
     } else {
-      post.likes.push({ userId, createdAt: new Date().toISOString() });
-      post.likedByMe = true;
+      post.likes.splice(idx, 1);
     }
     post.likeCount = post.likes.length;
-    this.set(STORAGE_KEYS.POSTS, posts);
+    this.set(KEYS.POSTS, all);
 
-    if (this.isCloudActiveForUser(userId) && db) {
-      const likeRef = doc(db, 'posts', postId, 'likes', userId);
+    if (this.isCloudActive(actor.uid) && db) {
+      const likeRef = doc(db, 'posts', postId, 'likes', actor.uid);
       if (likedNow) {
-        setDoc(likeRef, { userId, createdAt: new Date().toISOString() }).catch(() => {});
+        setDoc(likeRef, { userId: actor.uid, createdAt: new Date().toISOString() }).catch(() => {});
       } else {
         deleteDoc(likeRef).catch(() => {});
       }
     }
-    return post;
-  }
 
-  public addComment(postId: string, comment: PostComment): Post | null {
-    const posts = this.getPosts();
-    const post = posts.find((p) => p.postId === postId);
-    if (!post) return null;
-
-    if (!post.comments) post.comments = [];
-    const sanitizedText = String(comment.text || '').slice(0, 280);
-    const fullComment: PostComment = {
-      commentId: comment.commentId || `c_${Date.now()}`,
-      authorId: comment.authorId,
-      authorDisplayName: comment.authorDisplayName,
-      authorPhotoURL: comment.authorPhotoURL,
-      text: sanitizedText,
-      createdAt: comment.createdAt || new Date().toISOString(),
-    };
-    post.comments.push(fullComment);
-    post.commentCount = post.comments.length;
-    this.set(STORAGE_KEYS.POSTS, posts);
-
-    if (this.isCloudActiveForUser(comment.authorId) && db) {
-      setDoc(doc(db, 'posts', postId, 'comments', fullComment.commentId), fullComment).catch(
-        () => {}
-      );
+    if (likedNow && post.authorId !== actor.uid) {
+      this.createNotification({
+        recipientId: post.authorId,
+        type: 'like',
+        actor,
+        targetPostId: post.postId,
+        targetPostThumbUrl: post.mediaUrl || null,
+        commentPreview: null,
+      });
     }
-    return post;
   }
 
-  // Reports (UGC & AI output compliance)
-  public getReports(): ContentReport[] {
-    return this.get<ContentReport[]>(STORAGE_KEYS.REPORTS, []);
-  }
+  public addComment(postId: string, actor: User, text: string): void {
+    const all = this.getAllPosts();
+    const post = all.find((p) => p.postId === postId);
+    if (!post) return;
+    if (!post.comments) post.comments = [];
 
-  public submitReport(report: Omit<ContentReport, 'reportId' | 'status' | 'createdAt'>): ContentReport {
-    const full: ContentReport = {
-      ...report,
-      reportId: `rep_${Date.now()}`,
-      status: 'open',
+    const comment: PostComment = {
+      commentId: `c_${Date.now()}`,
+      authorId: actor.uid,
+      authorDisplayName: actor.displayName,
+      authorUsername: actor.username || actor.displayNameLower,
+      authorPhotoURL: actor.photoURL,
+      text: text.trim().slice(0, 280),
       createdAt: new Date().toISOString(),
     };
-    const all = this.getReports();
-    this.set(STORAGE_KEYS.REPORTS, [full, ...all]);
+    post.comments.push(comment);
+    post.commentCount = post.comments.length;
+    this.set(KEYS.POSTS, all);
 
-    if (this.isCloudActiveForUser(report.reporterId) && db) {
-      setDoc(doc(db, 'reports', full.reportId), full).catch((err) =>
-        console.warn('Firestore submitReport notice:', err)
+    if (this.isCloudActive(actor.uid) && db) {
+      setDoc(doc(db, 'posts', postId, 'comments', comment.commentId), comment).catch(() => {});
+    }
+
+    if (post.authorId !== actor.uid) {
+      this.createNotification({
+        recipientId: post.authorId,
+        type: 'comment',
+        actor,
+        targetPostId: post.postId,
+        targetPostThumbUrl: post.mediaUrl || null,
+        commentPreview: comment.text.slice(0, 80),
+      });
+    }
+  }
+
+  public deleteComment(postId: string, commentId: string): void {
+    const all = this.getAllPosts();
+    const post = all.find((p) => p.postId === postId);
+    if (!post || !post.comments) return;
+    post.comments = post.comments.filter((c) => c.commentId !== commentId);
+    post.commentCount = post.comments.length;
+    this.set(KEYS.POSTS, all);
+
+    if (this.isCloudActive() && db) {
+      deleteDoc(doc(db, 'posts', postId, 'comments', commentId)).catch(() => {});
+    }
+  }
+
+  // Bookmarks (users/{uid}/bookmarks/{postId})
+  public getBookmarks(uid: string): BookmarkItem[] {
+    const map = this.get<Record<string, BookmarkItem[]>>(KEYS.BOOKMARKS, {});
+    return map[uid] || [];
+  }
+
+  public toggleBookmark(uid: string, post: Post): boolean {
+    const map = this.get<Record<string, BookmarkItem[]>>(KEYS.BOOKMARKS, {});
+    const list = map[uid] || [];
+    const exists = list.some((b) => b.postId === post.postId);
+
+    if (exists) {
+      map[uid] = list.filter((b) => b.postId !== post.postId);
+    } else {
+      const entry: BookmarkItem = {
+        postId: post.postId,
+        postMediaUrl: post.mediaUrl || '',
+        authorId: post.authorId,
+        authorUsername: post.authorUsername,
+        captionPreview: post.caption.slice(0, 90),
+        savedAt: new Date().toISOString(),
+      };
+      map[uid] = [entry, ...list];
+    }
+    this.set(KEYS.BOOKMARKS, map);
+
+    // Update bookmark count on post
+    const posts = this.getAllPosts().map((p) =>
+      p.postId === post.postId
+        ? { ...p, bookmarkCount: Math.max(0, (p.bookmarkCount || 0) + (exists ? -1 : 1)) }
+        : p
+    );
+    this.set(KEYS.POSTS, posts);
+
+    if (this.isCloudActive(uid) && db) {
+      const ref = doc(db, 'users', uid, 'bookmarks', post.postId);
+      if (exists) {
+        deleteDoc(ref).catch(() => {});
+      } else {
+        setDoc(ref, map[uid][0]).catch(() => {});
+      }
+    }
+    return !exists;
+  }
+
+  // Follows & Follow Requests (Composite Doc IDs)
+  public getAllFollows(): FollowRecord[] {
+    return this.get<FollowRecord[]>(KEYS.FOLLOWS, []);
+  }
+
+  public getFollowers(uid: string): FollowRecord[] {
+    return this.getAllFollows().filter((f) => f.followingId === uid);
+  }
+
+  public getFollowing(uid: string): FollowRecord[] {
+    return this.getAllFollows().filter((f) => f.followerId === uid);
+  }
+
+  public getPendingFollowRequestsForTarget(targetUid: string): FollowRequestRecord[] {
+    return this.get<FollowRequestRecord[]>(KEYS.FOLLOW_REQUESTS, []).filter(
+      (r) => r.targetId === targetUid && r.status === 'pending'
+    );
+  }
+
+  public getFollowRelation(
+    meUid: string,
+    targetUid: string
+  ): 'self' | 'following' | 'requested' | 'none' {
+    if (meUid === targetUid) return 'self';
+    const followId = `${meUid}_${targetUid}`;
+    if (this.getAllFollows().some((f) => f.id === followId)) return 'following';
+    if (
+      this.get<FollowRequestRecord[]>(KEYS.FOLLOW_REQUESTS, []).some(
+        (r) => r.id === followId && r.status === 'pending'
+      )
+    ) {
+      return 'requested';
+    }
+    return 'none';
+  }
+
+  public followOrRequestUser(actor: User, target: User): 'following' | 'requested' {
+    if (actor.uid === target.uid) return 'following';
+    const compositeId = `${actor.uid}_${target.uid}`;
+    const now = new Date().toISOString();
+
+    if (target.settings.privacy.isPrivateAccount) {
+      const req: FollowRequestRecord = {
+        id: compositeId,
+        requesterId: actor.uid,
+        targetId: target.uid,
+        requesterDisplayName: actor.displayName,
+        requesterUsername: actor.username || actor.displayNameLower,
+        requesterPhotoURL: actor.photoURL,
+        status: 'pending',
+        createdAt: now,
+      };
+      const existing = this.get<FollowRequestRecord[]>(KEYS.FOLLOW_REQUESTS, []).filter(
+        (r) => r.id !== compositeId
       );
+      this.set(KEYS.FOLLOW_REQUESTS, [req, ...existing]);
+
+      if (this.isCloudActive(actor.uid) && db) {
+        setDoc(doc(db, 'follow_requests', compositeId), req).catch(() => {});
+      }
+
+      this.createNotification({
+        recipientId: target.uid,
+        type: 'follow_request',
+        actor,
+        targetPostId: null,
+        targetPostThumbUrl: null,
+        commentPreview: null,
+      });
+      return 'requested';
+    }
+
+    const follow: FollowRecord = {
+      id: compositeId,
+      followerId: actor.uid,
+      followingId: target.uid,
+      followerDisplayName: actor.displayName,
+      followerUsername: actor.username || actor.displayNameLower,
+      followerPhotoURL: actor.photoURL,
+      followingDisplayName: target.displayName,
+      followingUsername: target.username || target.displayNameLower,
+      followingPhotoURL: target.photoURL,
+      createdAt: now,
+    };
+
+    const existing = this.getAllFollows().filter((f) => f.id !== compositeId);
+    this.set(KEYS.FOLLOWS, [follow, ...existing]);
+    this.syncFollowCounts(actor.uid, target.uid);
+
+    if (this.isCloudActive(actor.uid) && db) {
+      setDoc(doc(db, 'follows', compositeId), follow).catch(() => {});
+    }
+
+    this.createNotification({
+      recipientId: target.uid,
+      type: 'follow',
+      actor,
+      targetPostId: null,
+      targetPostThumbUrl: null,
+      commentPreview: null,
+    });
+    return 'following';
+  }
+
+  public unfollowOrCancelRequest(meUid: string, targetUid: string): void {
+    const compositeId = `${meUid}_${targetUid}`;
+    this.set(
+      KEYS.FOLLOWS,
+      this.getAllFollows().filter((f) => f.id !== compositeId)
+    );
+    this.set(
+      KEYS.FOLLOW_REQUESTS,
+      this.get<FollowRequestRecord[]>(KEYS.FOLLOW_REQUESTS, []).filter((r) => r.id !== compositeId)
+    );
+    this.syncFollowCounts(meUid, targetUid);
+
+    if (this.isCloudActive(meUid) && db) {
+      deleteDoc(doc(db, 'follows', compositeId)).catch(() => {});
+      deleteDoc(doc(db, 'follow_requests', compositeId)).catch(() => {});
+    }
+  }
+
+  public removeFollower(meUid: string, followerUid: string): void {
+    const compositeId = `${followerUid}_${meUid}`;
+    this.set(
+      KEYS.FOLLOWS,
+      this.getAllFollows().filter((f) => f.id !== compositeId)
+    );
+    this.syncFollowCounts(followerUid, meUid);
+    if (this.isCloudActive(meUid) && db) {
+      deleteDoc(doc(db, 'follows', compositeId)).catch(() => {});
+    }
+  }
+
+  public acceptFollowRequest(me: User, req: FollowRequestRecord): void {
+    const compositeId = `${req.requesterId}_${me.uid}`;
+    const follow: FollowRecord = {
+      id: compositeId,
+      followerId: req.requesterId,
+      followingId: me.uid,
+      followerDisplayName: req.requesterDisplayName,
+      followerUsername: req.requesterUsername,
+      followerPhotoURL: req.requesterPhotoURL,
+      followingDisplayName: me.displayName,
+      followingUsername: me.username || me.displayNameLower,
+      followingPhotoURL: me.photoURL,
+      createdAt: new Date().toISOString(),
+    };
+
+    this.set(
+      KEYS.FOLLOW_REQUESTS,
+      this.get<FollowRequestRecord[]>(KEYS.FOLLOW_REQUESTS, []).filter((r) => r.id !== req.id)
+    );
+    this.set(KEYS.FOLLOWS, [follow, ...this.getAllFollows().filter((f) => f.id !== compositeId)]);
+    this.syncFollowCounts(req.requesterId, me.uid);
+
+    if (this.isCloudActive(me.uid) && db) {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'follow_requests', req.id));
+      batch.set(doc(db, 'follows', compositeId), follow);
+      batch.commit().catch(() => {});
+    }
+
+    this.createNotification({
+      recipientId: req.requesterId,
+      type: 'follow_accepted',
+      actor: me,
+      targetPostId: null,
+      targetPostThumbUrl: null,
+      commentPreview: null,
+    });
+  }
+
+  public declineFollowRequest(reqId: string): void {
+    this.set(
+      KEYS.FOLLOW_REQUESTS,
+      this.get<FollowRequestRecord[]>(KEYS.FOLLOW_REQUESTS, []).filter((r) => r.id !== reqId)
+    );
+    if (this.isCloudActive() && db) {
+      deleteDoc(doc(db, 'follow_requests', reqId)).catch(() => {});
+    }
+  }
+
+  private syncFollowCounts(uidA: string, uidB: string): void {
+    for (const uid of [uidA, uidB]) {
+      const u = this.getUserByUid(uid);
+      if (u) {
+        const followersCount = this.getFollowers(uid).length;
+        const followingCount = this.getFollowing(uid).length;
+        this.persistUserLocal({ ...u, followersCount, followingCount });
+      }
+    }
+  }
+
+  // Notifications (users/{uid}/notifications/{id})
+  public getNotifications(uid: string): NotificationItem[] {
+    return this.get<NotificationItem[]>(KEYS.NOTIFICATIONS, [])
+      .filter((n) => n.recipientId === uid)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  private createNotification(params: {
+    recipientId: string;
+    type: NotificationItem['type'];
+    actor: User;
+    targetPostId: string | null;
+    targetPostThumbUrl: string | null;
+    commentPreview: string | null;
+  }): void {
+    const notif: NotificationItem = {
+      notificationId: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      recipientId: params.recipientId,
+      type: params.type,
+      actorId: params.actor.uid,
+      actorDisplayName: params.actor.displayName,
+      actorUsername: params.actor.username || params.actor.displayNameLower,
+      actorPhotoURL: params.actor.photoURL,
+      targetPostId: params.targetPostId,
+      targetPostThumbUrl: params.targetPostThumbUrl,
+      commentPreview: params.commentPreview,
+      isRead: false,
+      createdAt: new Date().toISOString(),
+    };
+    const all = this.get<NotificationItem[]>(KEYS.NOTIFICATIONS, []);
+    this.set(KEYS.NOTIFICATIONS, [notif, ...all]);
+
+    if (this.isCloudActive(params.actor.uid) && db) {
+      setDoc(
+        doc(db, 'users', params.recipientId, 'notifications', notif.notificationId),
+        notif
+      ).catch(() => {});
+    }
+  }
+
+  public markNotificationRead(uid: string, notificationId: string): void {
+    const all = this.get<NotificationItem[]>(KEYS.NOTIFICATIONS, []).map((n) =>
+      n.notificationId === notificationId ? { ...n, isRead: true } : n
+    );
+    this.set(KEYS.NOTIFICATIONS, all);
+    if (this.isCloudActive(uid) && db) {
+      setDoc(
+        doc(db, 'users', uid, 'notifications', notificationId),
+        { isRead: true },
+        { merge: true }
+      ).catch(() => {});
+    }
+  }
+
+  public markAllNotificationsRead(uid: string): void {
+    const all = this.get<NotificationItem[]>(KEYS.NOTIFICATIONS, []);
+    const unread = all.filter((n) => n.recipientId === uid && !n.isRead);
+    this.set(
+      KEYS.NOTIFICATIONS,
+      all.map((n) => (n.recipientId === uid ? { ...n, isRead: true } : n))
+    );
+    if (this.isCloudActive(uid) && db && unread.length > 0) {
+      const firestore = db;
+      const batch = writeBatch(firestore);
+      unread.forEach((n) =>
+        batch.set(
+          doc(firestore, 'users', uid, 'notifications', n.notificationId),
+          { isRead: true },
+          { merge: true }
+        )
+      );
+      batch.commit().catch(() => {});
+    }
+  }
+
+  // Blocks & Mutes (users/{uid}/blocks/{targetUid}, users/{uid}/mutes/{targetUid})
+  public getBlockedUsers(uid: string): SafetyUserEntry[] {
+    const map = this.get<Record<string, SafetyUserEntry[]>>(KEYS.BLOCKS, {});
+    return map[uid] || [];
+  }
+
+  public getMutedUsers(uid: string): SafetyUserEntry[] {
+    const map = this.get<Record<string, SafetyUserEntry[]>>(KEYS.MUTES, {});
+    return map[uid] || [];
+  }
+
+  public blockUser(meUid: string, target: { uid: string; displayName: string; username: string; photoURL: string | null }): void {
+    if (meUid === target.uid) return;
+    const entry: SafetyUserEntry = {
+      targetUid: target.uid,
+      targetDisplayName: target.displayName,
+      targetUsername: target.username,
+      targetPhotoURL: target.photoURL,
+      createdAt: new Date().toISOString(),
+    };
+    const map = this.get<Record<string, SafetyUserEntry[]>>(KEYS.BLOCKS, {});
+    map[meUid] = [entry, ...(map[meUid] || []).filter((b) => b.targetUid !== target.uid)];
+    this.set(KEYS.BLOCKS, map);
+
+    // Atomically remove follows & follow_requests in both directions
+    const pairA = `${meUid}_${target.uid}`;
+    const pairB = `${target.uid}_${meUid}`;
+    this.set(
+      KEYS.FOLLOWS,
+      this.getAllFollows().filter((f) => f.id !== pairA && f.id !== pairB)
+    );
+    this.set(
+      KEYS.FOLLOW_REQUESTS,
+      this.get<FollowRequestRecord[]>(KEYS.FOLLOW_REQUESTS, []).filter(
+        (r) => r.id !== pairA && r.id !== pairB
+      )
+    );
+    this.syncFollowCounts(meUid, target.uid);
+
+    if (this.isCloudActive(meUid) && db) {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'users', meUid, 'blocks', target.uid), entry);
+      batch.delete(doc(db, 'follows', pairA));
+      batch.delete(doc(db, 'follows', pairB));
+      batch.delete(doc(db, 'follow_requests', pairA));
+      batch.delete(doc(db, 'follow_requests', pairB));
+      batch.commit().catch(() => {});
+    }
+  }
+
+  public unblockUser(meUid: string, targetUid: string): void {
+    const map = this.get<Record<string, SafetyUserEntry[]>>(KEYS.BLOCKS, {});
+    map[meUid] = (map[meUid] || []).filter((b) => b.targetUid !== targetUid);
+    this.set(KEYS.BLOCKS, map);
+    if (this.isCloudActive(meUid) && db) {
+      deleteDoc(doc(db, 'users', meUid, 'blocks', targetUid)).catch(() => {});
+    }
+  }
+
+  public muteUser(meUid: string, target: { uid: string; displayName: string; username: string; photoURL: string | null }): void {
+    if (meUid === target.uid) return;
+    const entry: SafetyUserEntry = {
+      targetUid: target.uid,
+      targetDisplayName: target.displayName,
+      targetUsername: target.username,
+      targetPhotoURL: target.photoURL,
+      createdAt: new Date().toISOString(),
+    };
+    const map = this.get<Record<string, SafetyUserEntry[]>>(KEYS.MUTES, {});
+    map[meUid] = [entry, ...(map[meUid] || []).filter((m) => m.targetUid !== target.uid)];
+    this.set(KEYS.MUTES, map);
+    if (this.isCloudActive(meUid) && db) {
+      setDoc(doc(db, 'users', meUid, 'mutes', target.uid), entry).catch(() => {});
+    }
+  }
+
+  public unmuteUser(meUid: string, targetUid: string): void {
+    const map = this.get<Record<string, SafetyUserEntry[]>>(KEYS.MUTES, {});
+    map[meUid] = (map[meUid] || []).filter((m) => m.targetUid !== targetUid);
+    this.set(KEYS.MUTES, map);
+    if (this.isCloudActive(meUid) && db) {
+      deleteDoc(doc(db, 'users', meUid, 'mutes', targetUid)).catch(() => {});
+    }
+  }
+
+  // Reports (Moderation Queue)
+  public getReports(): ContentReport[] {
+    return this.get<ContentReport[]>(KEYS.REPORTS, []);
+  }
+
+  public submitReport(
+    input: Omit<ContentReport, 'reportId' | 'status' | 'reviewedBy' | 'createdAt' | 'resolvedAt'>
+  ): ContentReport {
+    const full: ContentReport = {
+      ...input,
+      reportId: `rep_${Date.now()}`,
+      status: 'open',
+      reviewedBy: null,
+      createdAt: new Date().toISOString(),
+      resolvedAt: null,
+    };
+    this.set(KEYS.REPORTS, [full, ...this.getReports()]);
+    if (this.isCloudActive(input.reporterId) && db) {
+      setDoc(doc(db, 'reports', full.reportId), full).catch(() => {});
     }
     return full;
   }
 
-  // Retailers
+  public resolveReportLocal(
+    reportId: string,
+    status: 'reviewed' | 'action_taken' | 'dismissed',
+    adminUid: string
+  ): void {
+    const updated = this.getReports().map((r) =>
+      r.reportId === reportId
+        ? { ...r, status, reviewedBy: adminUid, resolvedAt: new Date().toISOString() }
+        : r
+    );
+    this.set(KEYS.REPORTS, updated);
+  }
+
+  // Retailers & Audit Logs
   public getRetailers(): Retailer[] {
-    return this.get<Retailer[]>(STORAGE_KEYS.RETAILERS, DEFAULT_RETAILERS).sort(
+    return this.get<Retailer[]>(KEYS.RETAILERS, DEFAULT_RETAILERS).sort(
       (a, b) => a.priorityOrder - b.priorityOrder
     );
   }
 
   public saveRetailer(retailer: Retailer): void {
-    const retailers = this.getRetailers();
-    const idx = retailers.findIndex((r) => r.retailerId === retailer.retailerId);
-    if (idx >= 0) {
-      retailers[idx] = retailer;
-    } else {
-      retailers.push(retailer);
-    }
-    this.set(STORAGE_KEYS.RETAILERS, retailers);
-
-    if (this.isCloudActiveForUser() && db) {
+    const list = this.getRetailers();
+    const idx = list.findIndex((r) => r.retailerId === retailer.retailerId);
+    if (idx >= 0) list[idx] = retailer;
+    else list.push(retailer);
+    this.set(KEYS.RETAILERS, list);
+    if (this.isCloudActive() && db) {
       setDoc(doc(db, 'retailers', retailer.retailerId), retailer, { merge: true }).catch(() => {});
     }
   }
 
   public deleteRetailer(retailerId: string): void {
-    const retailers = this.getRetailers().filter((r) => r.retailerId !== retailerId);
-    this.set(STORAGE_KEYS.RETAILERS, retailers);
-
-    if (this.isCloudActiveForUser() && db) {
+    this.set(
+      KEYS.RETAILERS,
+      this.getRetailers().filter((r) => r.retailerId !== retailerId)
+    );
+    if (this.isCloudActive() && db) {
       deleteDoc(doc(db, 'retailers', retailerId)).catch(() => {});
     }
   }
 
-  // Audit Logs
   public getLogs(): AdminAuditLog[] {
-    return this.get<AdminAuditLog[]>(STORAGE_KEYS.LOGS, DEFAULT_LOGS);
+    return this.get<AdminAuditLog[]>(KEYS.LOGS, []);
   }
 
   public addLog(log: AdminAuditLog): void {
-    const logs = this.getLogs();
-    this.set(STORAGE_KEYS.LOGS, [log, ...logs]);
+    this.set(KEYS.LOGS, [log, ...this.getLogs()]);
   }
 
-  // Friends & Blocks
-  public getRelationships(): Array<{
-    relationshipId: string;
-    userId: string;
-    targetUserId: string;
-    status: 'friend' | 'blocked';
-    createdAt: string;
-  }> {
-    return this.get(STORAGE_KEYS.FRIENDS, DEFAULT_FRIENDS);
-  }
+  // People Search
+  public async searchPeople(searchTerm: string, viewerUid: string): Promise<User[]> {
+    const q = searchTerm.trim().toLowerCase().replace(/^@/, '');
+    const blocked = new Set(this.getBlockedUsers(viewerUid).map((b) => b.targetUid));
 
-  public getFriends(userId: string): User[] {
-    const rels = this.getRelationships();
-    const users = this.getAllUsers();
-    const friendIds = new Set<string>();
-    rels.forEach((r) => {
-      if (r.userId === userId && r.status === 'friend') {
-        friendIds.add(r.targetUserId);
-      } else if (r.targetUserId === userId && r.status === 'friend') {
-        friendIds.add(r.userId);
+    let pool = this.getAllUsers();
+    if (this.isCloudActive() && db && q.length >= 2) {
+      try {
+        const snap = await getDocs(collection(db, 'users'));
+        const cloudUsers = snap.docs.map((d) => d.data() as User);
+        const byUid = new Map<string, User>();
+        pool.forEach((u) => byUid.set(u.uid, u));
+        cloudUsers.forEach((u) => byUid.set(u.uid, { ...(byUid.get(u.uid) || {}), ...u } as User));
+        pool = Array.from(byUid.values());
+      } catch {
+        // Use local pool
       }
-    });
-    return users.filter((u) => friendIds.has(u.uid));
-  }
-
-  public getBlockedUserIds(userId: string): string[] {
-    const rels = this.getRelationships();
-    return rels
-      .filter((r) => r.userId === userId && r.status === 'blocked')
-      .map((r) => r.targetUserId);
-  }
-
-  public addFriend(userId: string, targetUserId: string): void {
-    if (userId === targetUserId) return;
-    const rels = this.getRelationships();
-    const filtered = rels.filter(
-      (r) =>
-        !(r.userId === userId && r.targetUserId === targetUserId) &&
-        !(r.userId === targetUserId && r.targetUserId === userId)
-    );
-    filtered.push({
-      relationshipId: `rel_${Date.now()}`,
-      userId,
-      targetUserId,
-      status: 'friend',
-      createdAt: new Date().toISOString(),
-    });
-    this.set(STORAGE_KEYS.FRIENDS, filtered);
-  }
-
-  public removeFriend(userId: string, targetUserId: string): void {
-    const rels = this.getRelationships();
-    const filtered = rels.filter(
-      (r) =>
-        !(r.userId === userId && r.targetUserId === targetUserId) &&
-        !(r.userId === targetUserId && r.targetUserId === userId)
-    );
-    this.set(STORAGE_KEYS.FRIENDS, filtered);
-  }
-
-  public blockUser(userId: string, targetUserId: string): void {
-    if (userId === targetUserId) return;
-    const rels = this.getRelationships();
-    const filtered = rels.filter(
-      (r) =>
-        !(r.userId === userId && r.targetUserId === targetUserId) &&
-        !(r.userId === targetUserId && r.targetUserId === userId)
-    );
-    const blockId = `${userId}_${targetUserId}`;
-    filtered.push({
-      relationshipId: blockId,
-      userId,
-      targetUserId,
-      status: 'blocked',
-      createdAt: new Date().toISOString(),
-    });
-    this.set(STORAGE_KEYS.FRIENDS, filtered);
-
-    if (this.isCloudActiveForUser(userId) && db) {
-      setDoc(doc(db, 'blocks', blockId), {
-        blockId,
-        blockerId: userId,
-        blockedUserId: targetUserId,
-        createdAt: new Date().toISOString(),
-      }).catch(() => {});
     }
+
+    return pool.filter((u) => {
+      if (blocked.has(u.uid)) return false;
+      if (u.uid !== viewerUid && u.settings?.privacy?.discoverableByUsername === false) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        (u.usernameLower || '').includes(q) ||
+        (u.displayNameLower || u.displayName.toLowerCase()).includes(q) ||
+        (u.styleVibes || []).some((v) => v.toLowerCase().includes(q))
+      );
+    });
   }
 
-  public unblockUser(userId: string, targetUserId: string): void {
-    const rels = this.getRelationships();
-    const filtered = rels.filter(
-      (r) => !(r.userId === userId && r.targetUserId === targetUserId && r.status === 'blocked')
-    );
-    this.set(STORAGE_KEYS.FRIENDS, filtered);
-
-    if (this.isCloudActiveForUser(userId) && db) {
-      deleteDoc(doc(db, 'blocks', `${userId}_${targetUserId}`)).catch(() => {});
-    }
-  }
-
-  public getPostsForUser(currentUserId: string): Post[] {
-    const allPosts = this.getPosts();
-    const blockedIds = new Set(this.getBlockedUserIds(currentUserId));
-    return allPosts.filter((p) => !blockedIds.has(p.authorId));
-  }
-
-  // Export User Data JSON (GDPR / CCPA / Store Compliance)
+  // Data Export & Permanent Account Deletion
   public exportUserDataJson(userId: string): string {
     const payload = {
       exportedAt: new Date().toISOString(),
       platform: 'MEFE',
-      schemaVersion: '2.0',
-      profile: this.getAllUsers().find((u) => u.uid === userId) || null,
+      schemaVersion: '2.1',
+      profile: this.getUserByUid(userId),
       closetItems: this.getClosetItems(userId),
       outfits: this.getOutfits(userId),
       journalEntries: this.getJournals(userId),
-      insights: this.getInsights(userId),
-      posts: this.getPosts().filter((p) => p.authorId === userId),
+      posts: this.getAllPosts().filter((p) => p.authorId === userId),
+      bookmarks: this.getBookmarks(userId),
+      followers: this.getFollowers(userId),
+      following: this.getFollowing(userId),
     };
     return JSON.stringify(payload, null, 2);
   }
 
-  // Self-service reset
-  public resetUserAccountData(userId: string): void {
-    this.set(
-      STORAGE_KEYS.CLOSET,
-      this.get<ClosetItem[]>(STORAGE_KEYS.CLOSET, DEFAULT_CLOSET).filter((i) => i.userId !== userId)
-    );
-    this.set(
-      STORAGE_KEYS.OUTFITS,
-      this.get<Outfit[]>(STORAGE_KEYS.OUTFITS, DEFAULT_OUTFITS).filter((o) => o.userId !== userId)
-    );
-    this.set(
-      STORAGE_KEYS.JOURNALS,
-      this.get<JournalEntry[]>(STORAGE_KEYS.JOURNALS, DEFAULT_JOURNALS).filter(
-        (j) => j.userId !== userId
-      )
-    );
-    this.set(
-      STORAGE_KEYS.INSIGHTS,
-      this.get<Insight[]>(STORAGE_KEYS.INSIGHTS, [DEFAULT_INSIGHT]).filter(
-        (ins) => ins.userId !== userId
-      )
-    );
-    this.set(
-      STORAGE_KEYS.POSTS,
-      this.get<Post[]>(STORAGE_KEYS.POSTS, DEFAULT_POSTS).filter((p) => p.authorId !== userId)
-    );
-
-    this.addLog({
-      logId: `log_${Date.now()}`,
-      adminId: userId,
-      targetUserId: userId,
-      actionType: 'RESET_DATA',
-      details: { reason: 'User executed self-service reset of wardrobe data' },
-      timestamp: new Date().toISOString(),
-    });
-  }
-
-  /**
-   * Permanent Account Deletion (Apple 5.1.1(v) & Google Play Compliance).
-   * Invokes `deleteUserAccount` Cloud Function when authenticated in Firebase,
-   * and clears all local cached records.
-   */
-  public async deleteUserAccountPermanent(userId: string): Promise<{ success: boolean; message: string }> {
+  public async deleteUserAccountPermanent(
+    userId: string
+  ): Promise<{ success: boolean; message: string }> {
     try {
-      if (this.isCloudActiveForUser(userId)) {
+      if (this.isCloudActive(userId)) {
         await callCloudFunction<{ confirm: boolean }, { deleted: boolean }>('deleteUserAccount', {
           confirm: true,
         });
       }
-      this.resetUserAccountData(userId);
-      if (userId !== 'user_camille') {
-        const remainingUsers = this.getAllUsers().filter((u) => u.uid !== userId);
-        this.set(STORAGE_KEYS.USERS, remainingUsers);
+
+      const user = this.getUserByUid(userId);
+      if (user?.usernameLower) {
+        const reg = this.get<Record<string, string>>(KEYS.USERNAMES, {});
+        delete reg[user.usernameLower];
+        this.set(KEYS.USERNAMES, reg);
       }
-      this.set(STORAGE_KEYS.CURRENT_USER_ID, 'user_camille');
-      return {
-        success: true,
-        message: 'Your MEFE account and all associated cloud and local records have been permanently deleted.',
-      };
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Account deletion encountered an error.';
-      return { success: false, message: msg };
-    }
-  }
-
-  // Authentication Helpers (bridge Firebase Auth or local Demo profile)
-  public signInUserByEmail(
-    email: string,
-    displayName?: string,
-    photoURL?: string,
-    explicitUid?: string
-  ): User {
-    const users = this.getAllUsers();
-    const cleanEmail = email.trim().toLowerCase();
-    let user =
-      (explicitUid && users.find((u) => u.uid === explicitUid)) ||
-      users.find((u) => u.email.toLowerCase() === cleanEmail);
-    const isDefaultAdmin = cleanEmail === 'oharajoshua333@gmail.com';
-
-    if (!user) {
-      const name = displayName?.trim() || cleanEmail.split('@')[0];
-      user = {
-        uid: explicitUid || (isDefaultAdmin ? 'admin_joshua' : `user_${Date.now()}`),
-        email: cleanEmail,
-        displayName: name,
-        photoURL:
-          photoURL ||
-          (isDefaultAdmin
-            ? 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80'
-            : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80'),
-        bio: isDefaultAdmin
-          ? 'Platform Lead & Systems Architect.'
-          : 'Picking the feeling first, then dressing for it.',
-        role: isDefaultAdmin ? 'admin' : 'user',
-        permissions: isDefaultAdmin ? ADMIN_PERMISSIONS : DEFAULT_USER_PERMISSIONS,
-        isDemo: false,
-        isPremium: isDefaultAdmin,
-        preferredLanguage: 'en',
-        status: { state: 'active', until: null, reason: 'Active account' },
-        avatarConfig: {
-          baseModelId: 'atelier_classic',
-          skinTone: '#F1C6B1',
-          hairStyle: 'long_wavy',
-          hairColor: '#4A2E18',
-          canvasScale: 1.0,
-          stylePreset: 'editorial',
-        },
-        followersCount: isDefaultAdmin ? 3450 : 0,
-        followingCount: isDefaultAdmin ? 180 : 0,
-        acceptedGuidelinesAt: null,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      this.set(STORAGE_KEYS.USERS, [...users, user]);
-    } else if (isDefaultAdmin && user.role !== 'admin') {
-      user.role = 'admin';
-      user.permissions = ADMIN_PERMISSIONS;
-      this.updateUser(user);
-    }
-
-    this.set(STORAGE_KEYS.CURRENT_USER_ID, user.uid);
-    return user;
-  }
-
-  public signInWithGoogle(googleProfile?: {
-    uid?: string;
-    email: string;
-    displayName: string;
-    photoURL: string;
-  }): User {
-    const email = googleProfile?.email || 'oharajoshua333@gmail.com';
-    const name =
-      googleProfile?.displayName ||
-      (email === 'oharajoshua333@gmail.com' ? "Joshua O'Hara (Admin)" : 'Google Member');
-    const photo =
-      googleProfile?.photoURL ||
-      'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80';
-    return this.signInUserByEmail(email, name, photo, googleProfile?.uid);
-  }
-
-  public signInWithApple(appleProfile?: {
-    uid?: string;
-    email: string;
-    displayName: string;
-    photoURL?: string;
-  }): User {
-    const email = appleProfile?.email || `member_${Date.now()}@privaterelay.appleid.com`;
-    const name = appleProfile?.displayName || 'Apple Style Member';
-    const photo =
-      appleProfile?.photoURL ||
-      'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=400&q=80';
-    return this.signInUserByEmail(email, name, photo, appleProfile?.uid);
-  }
-
-  public logout(): User {
-    this.set(STORAGE_KEYS.CURRENT_USER_ID, 'user_camille');
-    return this.getCurrentUser();
-  }
-
-  // Cloud manual sync & verification
-  public async syncToCloud(
-    userId: string
-  ): Promise<{ success: boolean; lastSyncedAt: string; message: string }> {
-    const now = new Date().toISOString();
-    if (!this.isCloudActiveForUser(userId) || !db) {
-      return {
-        success: true,
-        lastSyncedAt: now,
-        message: isFirebaseConfigured()
-          ? 'Sign in with Google, Apple, or Email to enable live Firebase Cloud Sync.'
-          : 'Saved locally in offline-ready cache (configure Firebase keys for multi-device sync).',
-      };
-    }
-
-    try {
-      const migrated = await this.migrateLegacyLocalDataToCloud(userId);
-      const user = this.getAllUsers().find((u) => u.uid === userId);
-      if (user) {
-        const { role: _r, isPremium: _p, status: _s, permissions: _perm, ...safeProfile } = user;
-        await setDoc(doc(db, 'users', userId), { ...safeProfile, updatedAt: now }, { merge: true });
+      if (user?.email) {
+        const creds = this.get<Record<string, { uid: string; hash: string }>>(KEYS.CREDENTIALS, {});
+        delete creds[user.email.toLowerCase()];
+        this.set(KEYS.CREDENTIALS, creds);
       }
-      localStorage.setItem(`mefe_last_sync_${userId}`, now);
+
+      this.set(
+        KEYS.CLOSET,
+        this.get<ClosetItem[]>(KEYS.CLOSET, []).filter((i) => i.userId !== userId)
+      );
+      this.set(
+        KEYS.OUTFITS,
+        this.get<Outfit[]>(KEYS.OUTFITS, []).filter((o) => o.userId !== userId)
+      );
+      this.set(
+        KEYS.JOURNALS,
+        this.get<JournalEntry[]>(KEYS.JOURNALS, []).filter((j) => j.userId !== userId)
+      );
+      this.set(
+        KEYS.POSTS,
+        this.getAllPosts().filter((p) => p.authorId !== userId)
+      );
+      this.set(
+        KEYS.FOLLOWS,
+        this.getAllFollows().filter((f) => f.followerId !== userId && f.followingId !== userId)
+      );
+      this.set(
+        KEYS.USERS,
+        this.getAllUsers().filter((u) => u.uid !== userId)
+      );
+      this.setSessionUid(null);
+
       return {
         success: true,
-        lastSyncedAt: now,
-        message:
-          migrated.migratedCount > 0
-            ? `Cloud synced & migrated ${migrated.migratedCount} local items to Firebase.`
-            : 'Real-time Firebase Cloud Sync active across all your devices.',
+        message: 'Your MEFE account and all associated records have been permanently deleted.',
       };
     } catch (err: unknown) {
       return {
         success: false,
-        lastSyncedAt: now,
-        message: err instanceof Error ? err.message : 'Offline — changes queued in IndexedDB cache.',
+        message: err instanceof Error ? err.message : 'Account deletion failed.',
       };
-    }
-  }
-
-  public async syncFromCloud(userId: string): Promise<boolean> {
-    if (!this.isCloudActiveForUser(userId) || !db) return false;
-    try {
-      await this.migrateLegacyLocalDataToCloud(userId);
-      const snap = await getDocs(
-        query(collection(db, 'closet_items'), where('userId', '==', userId))
-      );
-      return !snap.empty;
-    } catch {
-      return false;
     }
   }
 }
 
-export const storage = new StorageEngine();
+export const storage = new CloudStorageEngine();
 storage.init();

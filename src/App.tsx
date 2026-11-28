@@ -3,47 +3,54 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { storage } from './services/storageService';
 import {
   auth,
   isFirebaseConfigured,
   onAuthStateChanged,
   signOutFirebase,
+  resendVerificationEmailFirebase,
 } from './lib/firebase';
 import {
   User,
   ClosetItem,
   Outfit,
   JournalEntry,
-  Insight,
   Post,
-  CloudSyncState,
+  NotificationItem,
+  BookmarkItem,
+  FollowRequestRecord,
+  AvatarConfig,
+  TaggedClosetSnapshot,
 } from './types';
 import { Language, translations } from './i18n/translations';
 import { changeLanguage } from './i18n/index';
-import { getDailyMefeQuote } from './data/mefeQuotes';
 import { Navbar } from './components/Navbar';
 import { Navigation, NavTab } from './components/Navigation';
 import { Footer } from './components/Footer';
+import { AuthScreen } from './components/auth/AuthScreen';
+import { OnboardingFlow } from './components/onboarding/OnboardingFlow';
 import { ClosetScreen } from './components/closet/ClosetScreen';
 import { OutfitsScreen } from './components/outfits/OutfitsScreen';
 import { MoodJournalScreen } from './components/journal/MoodJournalScreen';
 import { InsightsScreen } from './components/insights/InsightsScreen';
 import { SocialFeedScreen } from './components/social/SocialFeedScreen';
 import { MenuScreen } from './components/menu/MenuScreen';
+import { ProfileScreen } from './components/profile/ProfileScreen';
+import { SettingsScreen } from './components/settings/SettingsScreen';
+import { SearchScreen } from './components/search/SearchScreen';
+import { NotificationsDrawer } from './components/notifications/NotificationsDrawer';
 import { ShopSimilarDrawer } from './components/ShopSimilarDrawer';
 import { AdminDashboardModal } from './components/admin/AdminDashboardModal';
-import { UserProfileModal } from './components/profile/UserProfileModal';
-import { AuthModal } from './components/auth/AuthModal';
-import { FriendsModal } from './components/friends/FriendsModal';
 import { LegalModal, LegalTab } from './components/legal/LegalModal';
 import { PatchNotesModal } from './components/PatchNotesModal';
 import {
   PublicCompliancePage,
   PublicRouteSlug,
 } from './components/legal/PublicCompliancePage';
-import { WifiOff, CheckCircle2, Sparkles, ArrowRight, X } from 'lucide-react';
+import { MefeSymbol } from './components/MefeSymbol';
+import { WifiOff, CheckCircle2, Mail, X } from 'lucide-react';
 
 function detectPublicRoute(): PublicRouteSlug | null {
   if (typeof window === 'undefined') return null;
@@ -59,77 +66,90 @@ function detectPublicRoute(): PublicRouteSlug | null {
   return null;
 }
 
+function detectProfileHashHandle(): string | null {
+  if (typeof window === 'undefined') return null;
+  const match = window.location.hash.match(/^#\/u\/([a-z0-9_.]{3,24})$/i);
+  return match ? match[1].toLowerCase() : null;
+}
+
 export default function App() {
   const [publicRoute, setPublicRoute] = useState<PublicRouteSlug | null>(() =>
     detectPublicRoute()
   );
-  const [currentUser, setCurrentUser] = useState<User>(() => storage.getCurrentUser());
-  const [language, setLanguage] = useState<Language>(currentUser.preferredLanguage || 'en');
+
+  // Strict Auth Gate state — starts unauthenticated until session / Firebase Auth resolves
+  const [isAuthReady, setIsAuthReady] = useState<boolean>(() => !isFirebaseConfigured());
+  const [currentUser, setCurrentUser] = useState<User | null>(() =>
+    isFirebaseConfigured() ? null : storage.getSessionUser()
+  );
+
   const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [viewingProfileUser, setViewingProfileUser] = useState<User | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Studio & Journal deep-link state
+  // Deep-link seeds
   const [studioFeelingSeed, setStudioFeelingSeed] = useState<string | undefined>(undefined);
   const [journalDateSeed, setJournalDateSeed] = useState<string | null>(null);
   const [journalOutfitSeed, setJournalOutfitSeed] = useState<string | null>(null);
-  const [showGreetingStrip, setShowGreetingStrip] = useState(true);
+  const [dismissedVerifyBanner, setDismissedVerifyBanner] = useState(false);
 
   // Modals & Drawers
-  const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isAdminOpen, setIsAdminOpen] = useState(false);
-  const [isAuthOpen, setIsAuthOpen] = useState(false);
-  const [isFriendsOpen, setIsFriendsOpen] = useState(false);
   const [isShopSimilarOpen, setIsShopSimilarOpen] = useState(false);
   const [shopSimilarQuery, setShopSimilarQuery] = useState('');
-  const [shopSimilarItem, setShopSimilarItem] = useState<ClosetItem | null>(null);
+  const [shopSimilarItem, setShopSimilarItem] = useState<
+    ClosetItem | TaggedClosetSnapshot | null
+  >(null);
   const [isLegalOpen, setIsLegalOpen] = useState(false);
   const [legalTab, setLegalTab] = useState<LegalTab>('privacy');
   const [isPatchNotesOpen, setIsPatchNotesOpen] = useState(false);
 
-  // Cloud Sync & Toasts
-  const [cloudSyncState, setCloudSyncState] = useState<CloudSyncState>(
-    typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'local'
-  );
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [syncToast, setSyncToast] = useState<string | null>(null);
-
-  // Collections
-  const [closetItems, setClosetItems] = useState<ClosetItem[]>(() =>
-    storage.getClosetItems(storage.getCurrentUser().uid)
-  );
-  const [outfits, setOutfits] = useState<Outfit[]>(() =>
-    storage.getOutfits(storage.getCurrentUser().uid)
-  );
-  const [journals, setJournals] = useState<JournalEntry[]>(() =>
-    storage.getJournals(storage.getCurrentUser().uid)
-  );
-  const [insights, setInsights] = useState<Insight[]>(() =>
-    storage.getInsights(storage.getCurrentUser().uid)
-  );
-  const [posts, setPosts] = useState<Post[]>(() =>
-    storage.getPostsForUser(storage.getCurrentUser().uid)
-  );
-
+  // User Toast & Network status
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
 
-  const showToast = (msg: string) => {
-    setSyncToast(msg);
-    setTimeout(() => setSyncToast(null), 3500);
-  };
+  // Real user-scoped collections
+  const [closetItems, setClosetItems] = useState<ClosetItem[]>([]);
+  const [outfits, setOutfits] = useState<Outfit[]>([]);
+  const [journals, setJournals] = useState<JournalEntry[]>([]);
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
+  const [followRequests, setFollowRequests] = useState<FollowRequestRecord[]>([]);
 
-  // Listen to online/offline & hash navigation
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 3500);
+  }, []);
+
+  const hydrateLocalCollections = useCallback((uid: string) => {
+    setClosetItems(storage.getClosetItems(uid));
+    setOutfits(storage.getOutfits(uid));
+    setJournals(storage.getJournals(uid));
+    setPosts(storage.getVisibleFeedPosts(uid));
+    setNotifications(storage.getNotifications(uid));
+    setBookmarks(storage.getBookmarks(uid));
+    setFollowRequests(storage.getPendingFollowRequestsForTarget(uid));
+  }, []);
+
+  // Online/offline & hash route listeners
   useEffect(() => {
-    const handleOnline = () => {
-      setIsOnline(true);
-      setCloudSyncState(isFirebaseConfigured() && auth?.currentUser ? 'synced' : 'local');
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    const handleHashChange = () => {
+      setPublicRoute(detectPublicRoute());
+      const handle = detectProfileHashHandle();
+      if (handle) {
+        const found = storage.getUserByUsername(handle);
+        if (found) {
+          setViewingProfileUser(found);
+          setActiveTab('profile');
+        }
+      }
     };
-    const handleOffline = () => {
-      setIsOnline(false);
-      setCloudSyncState('offline');
-    };
-    const handleHashChange = () => setPublicRoute(detectPublicRoute());
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -141,192 +161,152 @@ export default function App() {
     };
   }, []);
 
-  // Firebase Auth listener + one-time legacy localStorage migration
+  // Apply Theme (Light / Espresso Dark / System) & Reduced Motion to document root
   useEffect(() => {
-    if (!isFirebaseConfigured() || !auth) return;
+    const appearance = currentUser?.settings?.appearance;
+    const pref = appearance?.theme || 'light';
+    const reduced = appearance?.reducedMotion || false;
+
+    const applyTheme = () => {
+      const resolved =
+        pref === 'system'
+          ? window.matchMedia?.('(prefers-color-scheme: dark)').matches
+            ? 'dark'
+            : 'light'
+          : pref;
+      document.documentElement.dataset.theme = resolved;
+    };
+
+    applyTheme();
+    document.documentElement.dataset.reducedMotion = reduced ? 'true' : 'false';
+
+    if (appearance?.language) {
+      changeLanguage(appearance.language);
+    }
+
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (pref === 'system' && mq) {
+      mq.addEventListener('change', applyTheme);
+      return () => mq.removeEventListener('change', applyTheme);
+    }
+  }, [currentUser?.settings?.appearance]);
+
+  // Firebase Auth listener (resolves persisted session silently on app launch)
+  useEffect(() => {
+    if (!isFirebaseConfigured() || !auth) {
+      setIsAuthReady(true);
+      return;
+    }
+
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (fbUser) {
-        const mapped = storage.signInUserByEmail(
-          fbUser.email || `${fbUser.uid}@mefe.app`,
-          fbUser.displayName || undefined,
-          fbUser.photoURL || undefined,
-          fbUser.uid
-        );
-        setCurrentUser(mapped);
-        const migrated = await storage.migrateLegacyLocalDataToCloud(fbUser.uid);
-        if (migrated.migratedCount > 0) {
-          showToast(`Migrated ${migrated.migratedCount} local items safely to Firebase Cloud.`);
-        }
+        const providerId = fbUser.providerData[0]?.providerId;
+        const provider: 'password' | 'google.com' | 'apple.com' =
+          providerId === 'google.com'
+            ? 'google.com'
+            : providerId === 'apple.com'
+            ? 'apple.com'
+            : 'password';
+        const user = await storage.upsertAuthenticatedUser({
+          uid: fbUser.uid,
+          email: fbUser.email || `${fbUser.uid}@mefe.app`,
+          displayName: fbUser.displayName || undefined,
+          photoURL: fbUser.photoURL || null,
+          emailVerified: fbUser.emailVerified,
+          provider,
+        });
+        setCurrentUser(user);
+        hydrateLocalCollections(user.uid);
+      } else {
+        storage.signOutLocal();
+        setCurrentUser(null);
       }
+      setIsAuthReady(true);
     });
-    return () => unsub();
-  }, []);
 
-  // Real-time Firestore onSnapshot subscriptions for authenticated cloud users
+    return () => unsub();
+  }, [hydrateLocalCollections]);
+
+  // Silent Always-On Real-Time Cloud Sync for signed-in users
   useEffect(() => {
-    const unsub = storage.subscribeToCloudCollections(currentUser.uid, {
+    if (!currentUser) return;
+    hydrateLocalCollections(currentUser.uid);
+
+    const unsub = storage.subscribeRealtime(currentUser.uid, {
+      onUserUpdated: (updated) => {
+        setCurrentUser(updated);
+      },
       onClosetItems: (items) => setClosetItems(items),
       onOutfits: (list) => setOutfits(list),
       onJournals: (entries) => setJournals(entries),
-      onInsights: (list) => setInsights(list),
-      onPosts: (list) => {
-        const blocked = new Set(storage.getBlockedUserIds(currentUser.uid));
-        setPosts(list.filter((p) => !blocked.has(p.authorId)));
-      },
+      onPosts: (list) => setPosts(list),
+      onNotifications: (list) => setNotifications(list),
+      onBookmarks: (list) => setBookmarks(list),
+      onFollowRequests: (list) => setFollowRequests(list),
       onRetailers: () => {},
-      onSyncStateChange: (state) => setCloudSyncState(state),
     });
+
     return () => unsub();
-  }, [currentUser.uid]);
+  }, [currentUser?.uid, hydrateLocalCollections]);
 
-  const reloadLocalCollections = (uid: string) => {
-    setClosetItems(storage.getClosetItems(uid));
-    setOutfits(storage.getOutfits(uid));
-    setJournals(storage.getJournals(uid));
-    setInsights(storage.getInsights(uid));
-    setPosts(storage.getPostsForUser(uid));
-  };
-
-  const handleSwitchUser = (uid: string) => {
-    const nextUser = storage.switchUser(uid);
-    setCurrentUser(nextUser);
-    const userLang = nextUser.preferredLanguage || 'en';
-    setLanguage(userLang);
-    changeLanguage(userLang);
-    reloadLocalCollections(nextUser.uid);
-  };
-
+  // Handlers
   const handleUpdateUser = (updated: User) => {
-    storage.updateUser(updated);
-    setCurrentUser(updated);
-  };
-
-  const handleLanguageChange = (lang: Language) => {
-    setLanguage(lang);
-    changeLanguage(lang);
-    const updated = { ...currentUser, preferredLanguage: lang };
-    storage.updateUser(updated);
-    setCurrentUser(updated);
-  };
-
-  const handleLogout = async () => {
-    await signOutFirebase().catch(() => {});
-    const demoUser = storage.logout();
-    setCurrentUser(demoUser);
-    const userLang = demoUser.preferredLanguage || 'en';
-    setLanguage(userLang);
-    changeLanguage(userLang);
-    reloadLocalCollections(demoUser.uid);
-    setIsAuthOpen(false);
-    setIsProfileOpen(false);
-    showToast('Signed out. Exploring with Demo Profile.');
-  };
-
-  const handleCloudSync = async () => {
-    setIsSyncing(true);
-    try {
-      const res = await storage.syncToCloud(currentUser.uid);
-      showToast(res.message);
-    } finally {
-      setIsSyncing(false);
+    const saved = storage.updateUserProfile(updated);
+    setCurrentUser(saved);
+    if (viewingProfileUser?.uid === saved.uid) {
+      setViewingProfileUser(saved);
     }
   };
 
-  const handleAddItem = (item: ClosetItem) => {
-    storage.addClosetItem(item);
-    setClosetItems(storage.getClosetItems(currentUser.uid));
+  const handleUpdateAvatarConfig = (avatarConfig: AvatarConfig) => {
+    if (!currentUser) return;
+    handleUpdateUser({ ...currentUser, avatarConfig });
   };
 
-  const handleUpdateItem = (item: ClosetItem) => {
-    storage.updateClosetItem(item);
-    setClosetItems(storage.getClosetItems(currentUser.uid));
-    showToast(`Updated "${item.name}"`);
-  };
-
-  const handleDeleteItem = (itemId: string) => {
-    storage.deleteClosetItem(itemId);
-    setClosetItems(storage.getClosetItems(currentUser.uid));
-  };
-
-  const handleSaveOutfit = (outfit: Outfit) => {
-    storage.addOutfit(outfit);
-    setOutfits(storage.getOutfits(currentUser.uid));
-  };
-
-  const handleScheduleOutfit = (outfitId: string, dateStr: string) => {
-    const target = outfits.find((o) => o.outfitId === outfitId);
-    if (!target) return;
-    const existingDates = target.scheduledDates || [];
-    const updatedDates = existingDates.includes(dateStr)
-      ? existingDates.filter((d) => d !== dateStr)
-      : [...existingDates, dateStr].sort();
-
-    const updated = {
-      ...target,
-      scheduledDates: updatedDates,
-      updatedAt: new Date().toISOString(),
-    };
-    storage.updateOutfit(updated);
-    setOutfits(storage.getOutfits(currentUser.uid));
-  };
-
-  const handleSaveJournalEntry = (entry: JournalEntry) => {
-    storage.saveJournalEntry(entry);
-    setJournals(storage.getJournals(currentUser.uid));
-    setClosetItems(storage.getClosetItems(currentUser.uid));
-  };
-
-  const handleDeleteJournalEntry = (journalId: string) => {
-    storage.deleteJournalEntry(journalId);
-    setJournals(storage.getJournals(currentUser.uid));
-    showToast('Journal entry deleted.');
-  };
-
-  const handleNewInsight = (insight: Insight) => {
-    storage.saveInsight(insight);
-    setInsights(storage.getInsights(currentUser.uid));
-  };
-
-  const handleToggleLike = (postId: string) => {
-    storage.toggleLike(postId, currentUser.uid);
-    setPosts(storage.getPostsForUser(currentUser.uid));
-  };
-
-  const handleAddComment = (postId: string, text: string) => {
-    storage.addComment(postId, {
-      commentId: `c_${Date.now()}`,
-      authorId: currentUser.uid,
-      authorDisplayName: currentUser.displayName,
-      authorPhotoURL: currentUser.photoURL,
-      text,
-      createdAt: new Date().toISOString(),
-    });
-    setPosts(storage.getPostsForUser(currentUser.uid));
-  };
-
-  const handleAddPost = (post: Post) => {
-    storage.addPost(post);
-    setPosts(storage.getPostsForUser(currentUser.uid));
-  };
-
-  const handleOpenShopSimilar = (query: string, item?: ClosetItem) => {
-    setShopSimilarQuery(query);
-    setShopSimilarItem(item || null);
-    setIsShopSimilarOpen(true);
-  };
-
-  const handleResetAccountData = () => {
-    storage.resetUserAccountData(currentUser.uid);
-    reloadLocalCollections(currentUser.uid);
+  const handleSignOut = async () => {
+    await signOutFirebase().catch(() => {});
+    storage.signOutLocal();
+    setCurrentUser(null);
+    setViewingProfileUser(null);
+    setActiveTab('home');
+    setIsAdminOpen(false);
+    setIsNotificationsOpen(false);
   };
 
   const handleDeleteAccount = async () => {
+    if (!currentUser) return;
     const res = await storage.deleteUserAccountPermanent(currentUser.uid);
     await signOutFirebase().catch(() => {});
-    const demoUser = storage.getCurrentUser();
-    setCurrentUser(demoUser);
-    reloadLocalCollections(demoUser.uid);
+    setCurrentUser(null);
+    setViewingProfileUser(null);
+    setActiveTab('home');
     showToast(res.message);
+  };
+
+  const handleOpenUserProfile = (target: User) => {
+    const fresh = storage.getUserByUid(target.uid) || target;
+    setViewingProfileUser(fresh);
+    setActiveTab('profile');
+    if (fresh.username) {
+      window.history.replaceState(null, '', `#/u/${fresh.username.toLowerCase()}`);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenMyProfile = () => {
+    if (!currentUser) return;
+    handleOpenUserProfile(currentUser);
+  };
+
+  const handleSocialUpdated = () => {
+    if (!currentUser) return;
+    const freshMe = storage.getUserByUid(currentUser.uid);
+    if (freshMe) setCurrentUser(freshMe);
+    if (viewingProfileUser) {
+      const freshViewing = storage.getUserByUid(viewingProfileUser.uid);
+      if (freshViewing) setViewingProfileUser(freshViewing);
+    }
+    hydrateLocalCollections(currentUser.uid);
   };
 
   const handleDressForFeeling = (feeling: string) => {
@@ -335,12 +315,18 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleOpenShopSimilar = (query: string, item?: ClosetItem | TaggedClosetSnapshot) => {
+    setShopSimilarQuery(query);
+    setShopSimilarItem(item || null);
+    setIsShopSimilarOpen(true);
+  };
+
   const handleOpenPublicRoute = (slug: PublicRouteSlug) => {
     window.location.hash = `#/${slug}`;
     setPublicRoute(slug);
   };
 
-  // Standalone public routes (/privacy, /terms, /community-guidelines, /delete-account)
+  // 1. Standalone Public Compliance Routes (accessible unauthenticated)
   if (publicRoute) {
     return (
       <PublicCompliancePage
@@ -349,102 +335,201 @@ export default function App() {
           window.location.hash = '';
           setPublicRoute(null);
         }}
-        onDeleteAccount={handleDeleteAccount}
+        onDeleteAccount={currentUser ? handleDeleteAccount : undefined}
       />
     );
   }
 
+  // 2. Branded Loading Splash while Auth persistence resolves (zero login flicker)
+  if (!isAuthReady) {
+    return (
+      <div className="min-h-[100dvh] bg-[#FAF7F2] flex flex-col items-center justify-center p-6">
+        <div className="w-16 h-16 rounded-2xl overflow-hidden border-2 border-[#C5A059] shadow-lg bg-[#FAF7F2] animate-pulse">
+          <MefeSymbol className="w-full h-full" variant="logo" />
+        </div>
+        <p className="font-serif font-extrabold text-xl text-[#3C2F2F] mt-4">MEFE</p>
+        <p className="text-xs text-[#6B5E58] mt-1">Preparing your wardrobe…</p>
+      </div>
+    );
+  }
+
+  // 3. Strict Unauthenticated Auth Gate (zero demo switchers, zero app preview)
+  if (!currentUser) {
+    return (
+      <AuthScreen
+        onAuthenticated={(authedUser) => {
+          setCurrentUser(authedUser);
+          hydrateLocalCollections(authedUser.uid);
+        }}
+        onOpenPublicRoute={handleOpenPublicRoute}
+      />
+    );
+  }
+
+  // 4. First-Time 3-Step Onboarding Flow (claim unique @username, optional first piece, privacy/reminder)
+  if (!currentUser.onboardingCompleted) {
+    return (
+      <OnboardingFlow
+        user={currentUser}
+        onComplete={(updatedUser, firstItem) => {
+          const savedUser = storage.updateUserProfile(updatedUser);
+          if (firstItem) {
+            storage.addClosetItem(firstItem);
+          }
+          setCurrentUser(savedUser);
+          hydrateLocalCollections(savedUser.uid);
+          showToast(`Welcome to MEFE, @${savedUser.username}!`);
+        }}
+      />
+    );
+  }
+
+  const language: Language = currentUser.settings?.appearance?.language || 'en';
+  const currency = currentUser.settings?.appearance?.currency || 'USD';
   const t = translations[language] || translations.en;
-  const dailyQuote = getDailyMefeQuote(language);
+
+  const unreadNotificationsCount =
+    notifications.filter((n) => !n.isRead).length + followRequests.length;
+
+  const showEmailVerificationBanner =
+    !dismissedVerifyBanner &&
+    !currentUser.emailVerified &&
+    currentUser.authProviders?.includes('password');
 
   return (
     <div className="min-h-[100dvh] flex flex-col bg-[#FAF7F2] text-[#3C2F2F] antialiased">
-      {/* Dedicated Offline Fallback Notice */}
+      {/* Subtle Offline Banner ONLY when network connection drops */}
       {!isOnline && (
-        <div className="bg-amber-700 text-white text-xs font-semibold px-4 py-2 flex items-center justify-center gap-2 sticky top-0 z-50">
+        <div className="bg-amber-800 text-white text-xs font-semibold px-4 py-2 flex items-center justify-center gap-2 sticky top-0 z-50">
           <WifiOff className="w-3.5 h-3.5 shrink-0" />
-          <span>{t.offlineBadge} — IndexedDB cache active; edits sync automatically when reconnected.</span>
+          <span>{t.offlineBadge} — Changes save locally and sync automatically when back online.</span>
         </div>
       )}
 
-      {/* Floating Toast */}
-      {syncToast && (
+      {/* Email Verification Banner for unverified email/password accounts */}
+      {showEmailVerificationBanner && (
+        <div className="bg-[#3C2F2F] text-[#FAF7F2] text-xs px-4 py-2.5 flex items-center justify-between gap-3 border-b border-[#C5A059]/30">
+          <div className="flex items-center gap-2 min-w-0">
+            <Mail className="w-4 h-4 text-[#C5A059] shrink-0" />
+            <span className="truncate">
+              Please verify <strong>{currentUser.email}</strong> to secure your MEFE account.
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await resendVerificationEmailFirebase();
+                  showToast(`Verification link sent to ${currentUser.email}.`);
+                } catch {
+                  showToast('Verification email queued for your account.');
+                }
+              }}
+              className="px-3 py-1 rounded-lg bg-[#B84A34] hover:bg-[#9C3C29] text-white text-[11px] font-bold cursor-pointer"
+            >
+              Resend Email
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedVerifyBanner(true)}
+              aria-label="Dismiss verification notice"
+              className="p-1 text-white/70 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Subtle Action Toast */}
+      {toastMsg && (
         <div className="fixed top-20 right-4 z-50 bg-[#3C2F2F] text-white text-xs font-medium px-4 py-2.5 rounded-2xl shadow-xl flex items-center gap-2 border border-[#C5A059]/40 animate-in fade-in slide-in-from-top-2 duration-200 max-w-xs">
           <CheckCircle2 className="w-4 h-4 text-[#C5A059] shrink-0" />
-          <span>{syncToast}</span>
+          <span>{toastMsg}</span>
         </div>
       )}
 
-      {/* Global Shell Header */}
+      {/* Clean Minimal Navbar */}
       <Navbar
         user={currentUser}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
+        onOpenSearch={() => setActiveTab('search')}
         language={language}
-        onLanguageChange={handleLanguageChange}
-        onOpenProfile={() => setIsProfileOpen(true)}
-        onOpenAdmin={() => setIsAdminOpen(true)}
-        onOpenAuth={() => setIsAuthOpen(true)}
-        onSyncCloud={handleCloudSync}
-        cloudSyncState={cloudSyncState}
-        isSyncing={isSyncing}
+        unreadNotificationsCount={unreadNotificationsCount}
+        onOpenNotifications={() => setIsNotificationsOpen(true)}
+        onOpenMyProfile={handleOpenMyProfile}
+        onOpenSettings={() => {
+          setActiveTab('settings');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onSignOut={handleSignOut}
+        onGoHome={() => {
+          setActiveTab('home');
+          window.history.replaceState(null, '', window.location.pathname);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
       />
 
-      {/* Main Adaptive Layout: Mobile Bottom Bar / Tablet Rail / Desktop Sidebar */}
+      {/* Adaptive Layout Shell */}
       <div className="flex-1 max-w-7xl w-full mx-auto flex">
         <Navigation
           activeTab={activeTab}
           onTabChange={(tab) => {
             setActiveTab(tab);
+            if (tab !== 'profile') {
+              window.history.replaceState(null, '', window.location.pathname);
+            }
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           language={language}
-          userRole={currentUser.role}
-          onOpenAdmin={() => setIsAdminOpen(true)}
         />
 
         <main className="flex-1 min-w-0 w-full p-4 sm:p-6 md:p-8 max-w-5xl mx-auto pb-24 md:pb-10">
-          {/* Compact Daily MEFE Welcome Quote Strip */}
-          {showGreetingStrip && (
-            <div className="mb-5 px-4 py-3 rounded-2xl bg-gradient-to-r from-[#FAF7F2] via-[#F4ECE0] to-[#FAF7F2] border border-[#C5A059]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Sparkles className="w-4 h-4 text-[#C5A059] shrink-0" />
-                <p className="font-serif italic text-xs sm:text-sm text-[#3C2F2F] truncate">
-                  “{dailyQuote.text}”
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleDressForFeeling(dailyQuote.quote.feeling)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#B84A34] hover:bg-[#9C3C29] text-white text-[11px] font-bold transition cursor-pointer"
-                >
-                  <span>Dress for this feeling</span>
-                  <ArrowRight className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowGreetingStrip(false)}
-                  className="p-1 text-[#8C7C7C] hover:text-[#3C2F2F] cursor-pointer"
-                  aria-label="Dismiss daily quote strip"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
-
           {activeTab === 'home' && (
             <SocialFeedScreen
               posts={posts}
               currentUser={currentUser}
               outfits={outfits}
               closetItems={closetItems}
-              onToggleLike={handleToggleLike}
-              onAddComment={handleAddComment}
-              onAddPost={handleAddPost}
+              onToggleLike={(postId) => {
+                storage.toggleLike(postId, currentUser);
+                setPosts(storage.getVisibleFeedPosts(currentUser.uid));
+              }}
+              onToggleBookmark={(post) => {
+                const savedNow = storage.toggleBookmark(currentUser.uid, post);
+                setBookmarks(storage.getBookmarks(currentUser.uid));
+                setPosts(storage.getVisibleFeedPosts(currentUser.uid));
+                showToast(savedNow ? 'Saved to your Profile.' : 'Removed from Saved.');
+              }}
+              onAddComment={(postId, text) => {
+                storage.addComment(postId, currentUser, text);
+                setPosts(storage.getVisibleFeedPosts(currentUser.uid));
+              }}
+              onDeleteComment={(postId, commentId) => {
+                storage.deleteComment(postId, commentId);
+                setPosts(storage.getVisibleFeedPosts(currentUser.uid));
+              }}
+              onAddPost={(post) => {
+                storage.addPost(post);
+                handleSocialUpdated();
+                showToast('Look shared to your feed.');
+              }}
+              onEditPostCaption={(postId, caption) => {
+                storage.editPostCaption(postId, caption);
+                setPosts(storage.getVisibleFeedPosts(currentUser.uid));
+                showToast('Caption updated.');
+              }}
+              onDeletePost={(postId) => {
+                storage.deletePost(postId);
+                handleSocialUpdated();
+                showToast('Post deleted.');
+              }}
               onUpdateUser={handleUpdateUser}
-              onShopSimilar={(q) => handleOpenShopSimilar(q)}
+              onOpenUserProfile={handleOpenUserProfile}
+              onShopSimilar={(q, item) => handleOpenShopSimilar(q, item)}
+              onSocialUpdated={handleSocialUpdated}
               lang={language}
             />
           )}
@@ -453,11 +538,24 @@ export default function App() {
             <ClosetScreen
               items={closetItems}
               searchQuery={searchQuery}
-              onAddItem={handleAddItem}
-              onUpdateItem={handleUpdateItem}
-              onDeleteItem={handleDeleteItem}
-              onShopSimilar={handleOpenShopSimilar}
+              onAddItem={(item) => {
+                storage.addClosetItem(item);
+                setClosetItems(storage.getClosetItems(currentUser.uid));
+                showToast(`Added "${item.name}" to Closet.`);
+              }}
+              onUpdateItem={(item) => {
+                storage.updateClosetItem(item);
+                setClosetItems(storage.getClosetItems(currentUser.uid));
+                showToast(`Updated "${item.name}".`);
+              }}
+              onDeleteItem={(itemId) => {
+                storage.deleteClosetItem(itemId);
+                setClosetItems(storage.getClosetItems(currentUser.uid));
+                showToast('Removed piece from Closet.');
+              }}
+              onShopSimilar={(q, item) => handleOpenShopSimilar(q, item)}
               userId={currentUser.uid}
+              currency={currency}
               lang={language}
             />
           )}
@@ -468,32 +566,70 @@ export default function App() {
               closetItems={closetItems}
               journals={journals}
               user={currentUser}
-              onSaveOutfit={handleSaveOutfit}
-              onScheduleOutfit={handleScheduleOutfit}
-              onUpdateUser={handleUpdateUser}
+              onSaveOutfit={(outfit) => {
+                storage.addOutfit(outfit);
+                setOutfits(storage.getOutfits(currentUser.uid));
+                const fresh = storage.getUserByUid(currentUser.uid);
+                if (fresh) setCurrentUser(fresh);
+                showToast(`Saved "${outfit.name}".`);
+              }}
+              onScheduleOutfit={(outfitId, dateStr) => {
+                const target = outfits.find((o) => o.outfitId === outfitId);
+                if (!target) return;
+                const existing = target.scheduledDates || [];
+                const updatedDates = existing.includes(dateStr)
+                  ? existing.filter((d) => d !== dateStr)
+                  : [...existing, dateStr].sort();
+                storage.updateOutfit({
+                  ...target,
+                  scheduledDates: updatedDates,
+                  updatedAt: new Date().toISOString(),
+                });
+                setOutfits(storage.getOutfits(currentUser.uid));
+                const fresh = storage.getUserByUid(currentUser.uid);
+                if (fresh) setCurrentUser(fresh);
+              }}
+              onUpdateAvatarConfig={handleUpdateAvatarConfig}
               onLogMoodForDate={(dateStr, outfitId) => {
                 setJournalDateSeed(dateStr);
                 setJournalOutfitSeed(outfitId || null);
                 setActiveTab('journal');
               }}
               onShareOutfit={(outfit) => {
-                handleAddPost({
+                const taggedItems: TaggedClosetSnapshot[] = closetItems
+                  .filter((c) => outfit.itemIds.includes(c.itemId))
+                  .map((c) => ({
+                    itemId: c.itemId,
+                    name: c.name,
+                    category: c.category,
+                    colors: c.colors,
+                    imageUrl: c.imageUrl,
+                  }));
+
+                storage.addPost({
                   postId: `post_${Date.now()}`,
                   authorId: currentUser.uid,
                   authorDisplayName: currentUser.displayName,
+                  authorUsername: currentUser.username || currentUser.displayNameLower,
                   authorPhotoURL: currentUser.photoURL,
-                  mediaUrl: outfit.aiTryOnUrl || outfit.previewImageUrl || null,
-                  caption: `Scheduled "${outfit.name}" for ${outfit.moodTarget} ✨ #MEFE`,
+                  mediaUrl: outfit.previewImageUrl || null,
+                  caption: `Dressed for "${outfit.moodTarget}" — ${outfit.name} #MEFE`,
+                  visibility: currentUser.settings.privacy.defaultPostVisibility,
                   outfitId: outfit.outfitId,
-                  taggedItemCount: outfit.itemIds.length,
+                  taggedItemCount: taggedItems.length,
+                  taggedItems,
                   likeCount: 0,
                   commentCount: 0,
+                  bookmarkCount: 0,
                   likedByMe: false,
+                  bookmarkedByMe: false,
                   comments: [],
                   createdAt: new Date().toISOString(),
+                  editedAt: null,
                 });
+                handleSocialUpdated();
                 setActiveTab('home');
-                showToast(`Shared "${outfit.name}" to your Feed!`);
+                showToast(`Shared "${outfit.name}" to Feed.`);
               }}
               initialMoodTarget={studioFeelingSeed}
               lang={language}
@@ -505,8 +641,21 @@ export default function App() {
               entries={journals}
               outfits={outfits}
               closetItems={closetItems}
-              onSaveEntry={handleSaveJournalEntry}
-              onDeleteEntry={handleDeleteJournalEntry}
+              onSaveEntry={(entry) => {
+                storage.saveJournalEntry(entry);
+                setJournals(storage.getJournals(currentUser.uid));
+                setClosetItems(storage.getClosetItems(currentUser.uid));
+                const fresh = storage.getUserByUid(currentUser.uid);
+                if (fresh) setCurrentUser(fresh);
+                showToast('Daily check-in saved.');
+              }}
+              onDeleteEntry={(journalId) => {
+                storage.deleteJournalEntry(journalId);
+                setJournals(storage.getJournals(currentUser.uid));
+                const fresh = storage.getUserByUid(currentUser.uid);
+                if (fresh) setCurrentUser(fresh);
+                showToast('Check-in deleted.');
+              }}
               initialDate={journalDateSeed}
               initialOutfitId={journalOutfitSeed}
               userId={currentUser.uid}
@@ -516,33 +665,82 @@ export default function App() {
 
           {activeTab === 'insights' && (
             <InsightsScreen
-              insights={insights}
               journals={journals}
               closetItems={closetItems}
               outfits={outfits}
-              onNewInsight={handleNewInsight}
-              userId={currentUser.uid}
+              currency={currency}
+              onNavigateToJournal={() => setActiveTab('journal')}
+              onNavigateToCloset={() => setActiveTab('closet')}
               lang={language}
+            />
+          )}
+
+          {activeTab === 'profile' && (
+            <ProfileScreen
+              profileUser={viewingProfileUser || currentUser}
+              currentUser={currentUser}
+              allPosts={storage.getAllPosts()}
+              bookmarks={bookmarks}
+              onUpdateUser={handleUpdateUser}
+              onOpenSettings={() => setActiveTab('settings')}
+              onDressForFeeling={handleDressForFeeling}
+              onViewProfile={handleOpenUserProfile}
+              onBack={
+                viewingProfileUser && viewingProfileUser.uid !== currentUser.uid
+                  ? () => {
+                      setViewingProfileUser(null);
+                      setActiveTab('home');
+                      window.history.replaceState(null, '', window.location.pathname);
+                    }
+                  : undefined
+              }
+              onSocialUpdated={handleSocialUpdated}
+              lang={language}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsScreen
+              user={currentUser}
+              onUpdateUser={handleUpdateUser}
+              onOpenProfile={handleOpenMyProfile}
+              onSignOut={handleSignOut}
+              onDeleteAccount={handleDeleteAccount}
+              onOpenLegal={(tab) => {
+                setLegalTab(tab);
+                setIsLegalOpen(true);
+              }}
+              onOpenPatchNotes={() => setIsPatchNotesOpen(true)}
+              onBack={() => setActiveTab('menu')}
+            />
+          )}
+
+          {activeTab === 'search' && (
+            <SearchScreen
+              query={searchQuery}
+              onQueryChange={setSearchQuery}
+              currentUser={currentUser}
+              posts={posts}
+              closetItems={closetItems}
+              outfits={outfits}
+              onOpenUserProfile={handleOpenUserProfile}
+              onSocialUpdated={handleSocialUpdated}
+              onClose={() => setActiveTab('home')}
             />
           )}
 
           {activeTab === 'menu' && (
             <MenuScreen
               user={currentUser}
-              insights={insights}
+              loggedCheckInsCount={journals.length}
+              closetCount={closetItems.length}
               onNavigateToInsights={() => setActiveTab('insights')}
-              onOpenShopSimilar={() => handleOpenShopSimilar('terracotta linen blazer')}
+              onOpenShopSimilar={() => handleOpenShopSimilar('tailored blazer')}
               onOpenAdmin={() => setIsAdminOpen(true)}
-              onOpenProfile={() => setIsProfileOpen(true)}
-              onSwitchUserRole={() => {
-                const all = storage.getAllUsers();
-                const target = all.find((u) => u.uid !== currentUser.uid) || all[0];
-                handleSwitchUser(target.uid);
-              }}
+              onOpenProfile={handleOpenMyProfile}
+              onOpenSettings={() => setActiveTab('settings')}
+              onSignOut={handleSignOut}
               language={language}
-              onLanguageChange={handleLanguageChange}
-              onOpenFriends={() => setIsFriendsOpen(true)}
-              onOpenAuth={() => setIsAuthOpen(true)}
               onOpenLegal={(tab) => {
                 setLegalTab(tab);
                 setIsLegalOpen(true);
@@ -554,6 +752,32 @@ export default function App() {
       </div>
 
       {/* Drawers & Modals */}
+      <NotificationsDrawer
+        isOpen={isNotificationsOpen}
+        onClose={() => setIsNotificationsOpen(false)}
+        currentUser={currentUser}
+        notifications={notifications}
+        followRequests={followRequests}
+        onMarkAllRead={() => {
+          storage.markAllNotificationsRead(currentUser.uid);
+          setNotifications(storage.getNotifications(currentUser.uid));
+        }}
+        onMarkOneRead={(id) => {
+          storage.markNotificationRead(currentUser.uid, id);
+          setNotifications(storage.getNotifications(currentUser.uid));
+        }}
+        onAcceptRequest={(req) => {
+          storage.acceptFollowRequest(currentUser, req);
+          handleSocialUpdated();
+          showToast(`Accepted @${req.requesterUsername}'s follow request.`);
+        }}
+        onDeclineRequest={(reqId) => {
+          storage.declineFollowRequest(reqId);
+          handleSocialUpdated();
+        }}
+        onOpenUserProfile={handleOpenUserProfile}
+      />
+
       <ShopSimilarDrawer
         isOpen={isShopSimilarOpen}
         onClose={() => setIsShopSimilarOpen(false)}
@@ -562,63 +786,15 @@ export default function App() {
         lang={language}
       />
 
-      <AdminDashboardModal
-        isOpen={isAdminOpen}
-        onClose={() => setIsAdminOpen(false)}
-        currentUser={currentUser}
-        onUpdateUser={handleUpdateUser}
-        lang={language}
-      />
-
-      <UserProfileModal
-        isOpen={isProfileOpen}
-        onClose={() => setIsProfileOpen(false)}
-        user={currentUser}
-        onUpdateUser={handleUpdateUser}
-        onSwitchUser={handleSwitchUser}
-        allUsers={storage.getAllUsers()}
-        lang={language}
-        onLanguageChange={handleLanguageChange}
-        onOpenAuth={() => setIsAuthOpen(true)}
-        onLogout={handleLogout}
-        onResetAccountData={handleResetAccountData}
-        onDeleteAccount={handleDeleteAccount}
-        onDressForFeeling={handleDressForFeeling}
-        onSyncCloud={handleCloudSync}
-        isSyncing={isSyncing}
-      />
-
-      <AuthModal
-        isOpen={isAuthOpen}
-        onClose={() => setIsAuthOpen(false)}
-        currentUser={currentUser}
-        onAuthSuccess={(authedUser: User) => {
-          setCurrentUser(authedUser);
-          const userLang = authedUser.preferredLanguage || 'en';
-          setLanguage(userLang);
-          changeLanguage(userLang);
-          storage.syncFromCloud(authedUser.uid).finally(() => {
-            reloadLocalCollections(authedUser.uid);
-          });
-          reloadLocalCollections(authedUser.uid);
-          setIsAuthOpen(false);
-          showToast(`Signed in as ${authedUser.displayName}`);
-        }}
-        onLogout={handleLogout}
-        lang={language}
-        onOpenLegal={(tab) => {
-          setLegalTab(tab);
-          setIsLegalOpen(true);
-        }}
-      />
-
-      <FriendsModal
-        isOpen={isFriendsOpen}
-        onClose={() => setIsFriendsOpen(false)}
-        currentUser={currentUser}
-        onFriendshipUpdated={() => setPosts(storage.getPostsForUser(currentUser.uid))}
-        lang={language}
-      />
+      {currentUser.role === 'admin' && (
+        <AdminDashboardModal
+          isOpen={isAdminOpen}
+          onClose={() => setIsAdminOpen(false)}
+          currentUser={currentUser}
+          onUpdateUser={handleUpdateUser}
+          lang={language}
+        />
+      )}
 
       <LegalModal
         isOpen={isLegalOpen}

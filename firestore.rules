@@ -1,141 +1,164 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    // Helper functions
-    function isAuthenticated() {
+    function isSignedIn() {
       return request.auth != null;
     }
 
-    function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
     }
 
     function isAdmin() {
-      return isAuthenticated() && (
+      return isSignedIn() && (
         request.auth.token.role == 'admin' ||
         request.auth.token.admin == true
       );
     }
 
     function isNotBanned() {
-      return isAuthenticated() && (
+      return isSignedIn() && (
         !('status' in request.auth.token) ||
         request.auth.token.status != 'banned'
       );
     }
 
-    function isNotMuted() {
-      return isNotBanned() && (
-        !('status' in request.auth.token) ||
-        request.auth.token.status != 'muted'
-      );
+    function isFollower(targetUid) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/follows/$(request.auth.uid + '_' + targetUid));
     }
 
-    // Prevent non-admin users from escalating privileges or modifying moderation/premium flags
-    function protectedUserFieldsUnchanged() {
-      let protectedKeys = ['role', 'isPremium', 'status', 'permissions'];
-      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(protectedKeys);
-    }
-
-    function validNewUserDefaults() {
-      return (!('role' in request.resource.data) || request.resource.data.role == 'user') &&
-             (!('isPremium' in request.resource.data) || request.resource.data.isPremium == false) &&
-             (!('status' in request.resource.data) || request.resource.data.status.state == 'active');
-    }
-
-    // 1. Users Collection
+    // Users & Private Subcollections
     match /users/{userId} {
-      allow read: if isAuthenticated();
-      allow create: if (isOwner(userId) && validNewUserDefaults()) || isAdmin();
-      allow update: if (isOwner(userId) && protectedUserFieldsUnchanged()) || isAdmin();
-      allow delete: if isAdmin(); // Self-deletion runs via deleteUserAccount Cloud Function
-    }
+      allow read: if isSignedIn();
+      allow create: if isOwner(userId)
+        && request.resource.data.role == 'user'
+        && request.resource.data.isPremium == false;
+      allow update: if (isOwner(userId) && isNotBanned()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'isPremium', 'status']))
+        || isAdmin();
+      allow delete: if isAdmin();
 
-    // 2. Closet Items (Private to owner)
-    match /closet_items/{itemId} {
-      allow read: if isOwner(resource.data.userId) && isNotBanned();
-      allow create: if isOwner(request.resource.data.userId) && isNotBanned();
-      allow update, delete: if isOwner(resource.data.userId) && isNotBanned();
-    }
-
-    // 3. Outfits (Private to owner)
-    match /outfits/{outfitId} {
-      allow read: if isOwner(resource.data.userId) && isNotBanned();
-      allow create: if isOwner(request.resource.data.userId) && isNotBanned();
-      allow update, delete: if isOwner(resource.data.userId) && isNotBanned();
-    }
-
-    // 4. Journal Entries (Strictly private to owner)
-    match /journal_entries/{journalId} {
-      allow read: if isOwner(resource.data.userId);
-      allow create: if isOwner(request.resource.data.userId);
-      allow update, delete: if isOwner(resource.data.userId);
-    }
-
-    // 5. Insights (Owner read; Cloud Functions write)
-    match /insights/{insightId} {
-      allow read: if isOwner(resource.data.userId);
-      allow write: if false; // Written exclusively by authenticated Cloud Functions
-    }
-
-    // 6. Social Feed Posts & Subcollections
-    match /posts/{postId} {
-      allow read: if isAuthenticated() && isNotBanned();
-      allow create: if isNotMuted()
-        && isOwner(request.resource.data.authorId)
-        && request.resource.data.caption is string
-        && request.resource.data.caption.size() <= 500;
-      allow update, delete: if isOwner(resource.data.authorId) || isAdmin();
-
-      match /likes/{userId} {
-        allow read: if isAuthenticated() && isNotBanned();
-        allow create, delete: if isOwner(userId) && isNotBanned();
-        allow update: if false;
+      match /private/{docId} {
+        allow read, write: if isOwner(userId) || isAdmin();
       }
 
-      match /comments/{commentId} {
-        allow read: if isAuthenticated() && isNotBanned();
-        allow create: if isNotMuted()
-          && isOwner(request.resource.data.authorId)
-          && request.resource.data.text is string
-          && request.resource.data.text.size() > 0
-          && request.resource.data.text.size() <= 280;
-        allow update: if false;
-        allow delete: if isOwner(resource.data.authorId) || isAdmin();
+      match /bookmarks/{postId} {
+        allow read, write: if isOwner(userId) && isNotBanned();
+      }
+
+      match /blocks/{blockedUid} {
+        allow read, write: if isOwner(userId) && isNotBanned();
+      }
+
+      match /mutes/{mutedUid} {
+        allow read, write: if isOwner(userId) && isNotBanned();
+      }
+
+      match /notifications/{notifId} {
+        allow read, update, delete: if isOwner(userId);
+        allow create: if isSignedIn() && isNotBanned()
+          && request.resource.data.actorId == request.auth.uid
+          && request.auth.uid != userId;
       }
     }
 
-    // 7. Retailers (Public read for authenticated users, Admin write)
-    match /retailers/{retailerId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
-    // 8. User Reports (UGC safety & AI output reporting)
-    match /reports/{reportId} {
-      allow create: if isAuthenticated()
-        && isNotBanned()
-        && isOwner(request.resource.data.reporterId)
-        && request.resource.data.targetType in ['post', 'comment', 'ai_output'];
-      allow read, update, delete: if isAdmin();
-    }
-
-    // 9. User Blocks (Immediate feed filtering)
-    match /blocks/{blockId} {
-      allow read: if isOwner(resource.data.blockerId) || isAdmin();
-      allow create: if isOwner(request.resource.data.blockerId) && isNotBanned();
-      allow delete: if isOwner(resource.data.blockerId) || isAdmin();
+    // Unique Usernames Registry
+    match /usernames/{handle} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn() && isNotBanned()
+        && handle.matches('^[a-z0-9_.]{3,24}$')
+        && request.resource.data.uid == request.auth.uid
+        && !exists(/databases/$(database)/documents/usernames/$(handle));
+      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
       allow update: if false;
     }
 
-    // 10. Similar Product 24h Cache (Cloud Functions write only)
-    match /similar_product_cache/{cacheKey} {
-      allow read: if isAuthenticated();
-      allow write: if false;
+    // Follows & Follow Requests
+    match /follows/{followId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isNotBanned()
+        && followId == request.resource.data.followerId + '_' + request.resource.data.followingId
+        && (
+          (request.resource.data.followerId == request.auth.uid
+            && get(/databases/$(database)/documents/users/$(request.resource.data.followingId)).data.settings.privacy.isPrivateAccount != true)
+          || request.resource.data.followingId == request.auth.uid
+        );
+      allow delete: if isSignedIn()
+        && (resource.data.followerId == request.auth.uid || resource.data.followingId == request.auth.uid);
     }
 
-    // 11. Admin Audit Logs (Immutable, Admin read-only, Backend write-only)
+    match /follow_requests/{reqId} {
+      allow read: if isSignedIn()
+        && (resource.data.requesterId == request.auth.uid || resource.data.targetId == request.auth.uid);
+      allow create: if isSignedIn() && isNotBanned()
+        && reqId == request.auth.uid + '_' + request.resource.data.targetId
+        && request.resource.data.requesterId == request.auth.uid;
+      allow delete: if isSignedIn()
+        && (resource.data.requesterId == request.auth.uid || resource.data.targetId == request.auth.uid);
+    }
+
+    // Private Closet & Journal
+    match /closet_items/{itemId} {
+      allow read, write: if isOwner(resource.data.userId) && isNotBanned();
+      allow create: if isOwner(request.resource.data.userId) && isNotBanned();
+    }
+
+    match /outfits/{outfitId} {
+      allow read: if (isOwner(resource.data.userId) && isNotBanned())
+        || (isSignedIn() && resource.data.isPublicLookbook == true);
+      allow create: if isOwner(request.resource.data.userId) && isNotBanned();
+      allow update, delete: if (isOwner(resource.data.userId) && isNotBanned()) || isAdmin();
+    }
+
+    match /journal_entries/{entryId} {
+      allow read, write: if isOwner(resource.data.userId) && isNotBanned();
+      allow create: if isOwner(request.resource.data.userId) && isNotBanned();
+    }
+
+    // Social Posts, Likes & Comments
+    match /posts/{postId} {
+      allow read: if isSignedIn() && (
+        resource.data.visibility == 'everyone'
+        || resource.data.authorId == request.auth.uid
+        || (resource.data.visibility == 'followers' && isFollower(resource.data.authorId))
+        || isAdmin()
+      );
+      allow create: if isSignedIn() && isNotBanned()
+        && request.resource.data.authorId == request.auth.uid;
+      allow update: if (isOwner(resource.data.authorId) && isNotBanned()) || isAdmin();
+      allow delete: if isOwner(resource.data.authorId) || isAdmin();
+
+      match /likes/{likerUid} {
+        allow read: if isSignedIn();
+        allow create, delete: if isOwner(likerUid) && isNotBanned();
+      }
+
+      match /comments/{commentId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn() && isNotBanned()
+          && request.resource.data.authorId == request.auth.uid;
+        allow delete: if isOwner(resource.data.authorId)
+          || get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid
+          || isAdmin();
+      }
+    }
+
+    // Reports, Retailers & Audit Logs
+    match /reports/{reportId} {
+      allow create: if isSignedIn() && isNotBanned()
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.status == 'open';
+      allow read, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /retailers/{retailerId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
     match /admin_audit_logs/{logId} {
       allow read: if isAdmin();
       allow write: if false;

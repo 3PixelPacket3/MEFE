@@ -10,7 +10,7 @@ import {
   Pencil,
   Scissors,
 } from 'lucide-react';
-import { ClosetItem } from '../../types';
+import { ClosetItem, CurrencyCode } from '../../types';
 import { translations, Language } from '../../i18n/translations';
 import { ClosetItemModal } from './ClosetItemModal';
 
@@ -22,6 +22,7 @@ interface Props {
   onDeleteItem: (itemId: string) => void;
   onShopSimilar: (query: string, item?: ClosetItem) => void;
   userId: string;
+  currency: CurrencyCode;
   lang: Language;
 }
 
@@ -33,6 +34,7 @@ export const ClosetScreen: React.FC<Props> = ({
   onDeleteItem,
   onShopSimilar,
   userId,
+  currency,
   lang,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -380,6 +382,7 @@ export const ClosetScreen: React.FC<Props> = ({
         }}
         onSave={handleSaveItem}
         userId={userId}
+        currency={currency}
         lang={lang}
         initialItem={editingItem}
       />

@@ -12,6 +12,7 @@ import {
   Search,
   Flag,
   ExternalLink,
+  AlertTriangle,
 } from 'lucide-react';
 import { User, Retailer, AdminAuditLog, ContentReport } from '../../types';
 import { translations, Language } from '../../i18n/translations';
@@ -25,6 +26,10 @@ interface Props {
   onUpdateUser: (user: User) => void;
   lang: Language;
 }
+
+type PendingConfirmation =
+  | { kind: 'role'; target: User; nextRole: 'user' | 'admin' }
+  | { kind: 'status'; target: User; nextState: 'active' | 'muted' | 'banned'; durationDays?: number };
 
 export const AdminDashboardModal: React.FC<Props> = ({
   isOpen,
@@ -45,6 +50,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
   const [newRetailerTemplate, setNewRetailerTemplate] = useState('');
   const [newRetailerAffiliate, setNewRetailerAffiliate] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
 
   const t = translations[lang] || translations.en;
 
@@ -60,6 +66,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
     const q = userSearchQuery.toLowerCase();
     return (
       u.displayName.toLowerCase().includes(q) ||
+      (u.username || '').toLowerCase().includes(q) ||
       u.email.toLowerCase().includes(q) ||
       u.uid.toLowerCase().includes(q)
     );
@@ -69,27 +76,34 @@ export const AdminDashboardModal: React.FC<Props> = ({
     try {
       await sendFirebasePasswordReset(targetUser.email);
     } catch {
-      // Fallback for demo mode
+      // Local fallback when Firebase Auth isn't configured
     }
-    notify(`Password reset link triggered for ${targetUser.email}`);
+    notify(`Password reset email sent to ${targetUser.email}.`);
     storage.addLog({
       logId: `log_${Date.now()}`,
       adminId: currentUser.uid,
       targetUserId: targetUser.uid,
-      actionType: 'UNBAN_USER',
-      details: { reason: `Admin initiated password reset for ${targetUser.email}` },
+      actionType: 'PASSWORD_RESET',
+      details: { reason: `Admin sent password reset email to ${targetUser.email}` },
       timestamp: new Date().toISOString(),
     });
     setLogs(storage.getLogs());
   };
 
-  const handleToggleAdminRole = async (targetUser: User) => {
-    if (targetUser.email.toLowerCase() === 'oharajoshua333@gmail.com' && targetUser.role === 'admin') {
-      notify('Default primary admin (oharajoshua333@gmail.com) is permanently protected.');
+  const requestToggleAdminRole = (targetUser: User) => {
+    if (targetUser.uid === currentUser.uid) {
+      notify('You cannot change your own admin role.');
       return;
     }
+    if (targetUser.email.toLowerCase() === 'oharajoshua333@gmail.com' && targetUser.role === 'admin') {
+      notify('Primary root admin (oharajoshua333@gmail.com) is permanently protected.');
+      return;
+    }
+    const nextRole = targetUser.role === 'admin' ? 'user' : 'admin';
+    setPendingConfirm({ kind: 'role', target: targetUser, nextRole });
+  };
 
-    const newRole = targetUser.role === 'admin' ? 'user' : 'admin';
+  const executeToggleAdminRole = async (targetUser: User, newRole: 'user' | 'admin') => {
     try {
       await callCloudFunction('adminSetUserClaims', {
         targetUid: targetUser.uid,
@@ -97,7 +111,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
         reason: `Role updated to ${newRole} by ${currentUser.email}`,
       });
     } catch {
-      // Demo mode local update
+      // Local fallback
     }
 
     const updated: User = {
@@ -105,7 +119,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
       role: newRole,
       updatedAt: new Date().toISOString(),
     };
-    storage.updateUser(updated);
+    storage.updateUserAsAdmin(updated);
     setUsers(storage.getAllUsers());
     if (updated.uid === currentUser.uid) onUpdateUser(updated);
 
@@ -115,7 +129,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
       adminId: currentUser.uid,
       targetUserId: targetUser.uid,
       actionType: newRole === 'admin' ? 'SET_ADMIN' : 'REMOVE_ADMIN',
-      details: { reason: `Admin role changed to ${newRole} via secure claims pipeline` },
+      details: { reason: `Admin role changed to ${newRole}` },
       timestamp: new Date().toISOString(),
     });
     setLogs(storage.getLogs());
@@ -130,7 +144,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
         reason: nextPremium ? 'Admin Granted Premium Override' : 'Admin Revoked Premium Override',
       });
     } catch {
-      // Demo fallback
+      // Local fallback
     }
 
     const updated: User = {
@@ -138,7 +152,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
       isPremium: nextPremium,
       updatedAt: new Date().toISOString(),
     };
-    storage.updateUser(updated);
+    storage.updateUserAsAdmin(updated);
     setUsers(storage.getAllUsers());
     if (updated.uid === currentUser.uid) onUpdateUser(updated);
 
@@ -147,13 +161,30 @@ export const AdminDashboardModal: React.FC<Props> = ({
       adminId: currentUser.uid,
       targetUserId: targetUser.uid,
       actionType: 'SET_PREMIUM',
-      details: { reason: nextPremium ? 'Admin Granted VIP Override' : 'Admin Revoked VIP Override' },
+      details: { reason: nextPremium ? 'Admin granted Premium' : 'Admin revoked Premium' },
       timestamp: new Date().toISOString(),
     });
     setLogs(storage.getLogs());
+    notify(`${targetUser.displayName} is now ${nextPremium ? 'Premium' : 'Standard'}.`);
   };
 
-  const handleStatusChange = async (
+  const requestStatusChange = (
+    targetUser: User,
+    state: 'active' | 'muted' | 'banned',
+    durationDays?: number
+  ) => {
+    if (targetUser.uid === currentUser.uid) {
+      notify('You cannot mute or ban your own account.');
+      return;
+    }
+    if (state === 'muted' || state === 'banned') {
+      setPendingConfirm({ kind: 'status', target: targetUser, nextState: state, durationDays });
+      return;
+    }
+    executeStatusChange(targetUser, state, durationDays);
+  };
+
+  const executeStatusChange = async (
     targetUser: User,
     state: 'active' | 'muted' | 'banned',
     durationDays?: number
@@ -171,7 +202,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
         reason: nextStatus.reason,
       });
     } catch {
-      // Demo fallback
+      // Local fallback
     }
 
     const updated: User = {
@@ -179,7 +210,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
       status: nextStatus,
       updatedAt: new Date().toISOString(),
     };
-    storage.updateUser(updated);
+    storage.updateUserAsAdmin(updated);
     setUsers(storage.getAllUsers());
     if (updated.uid === currentUser.uid) onUpdateUser(updated);
 
@@ -196,6 +227,18 @@ export const AdminDashboardModal: React.FC<Props> = ({
       timestamp: new Date().toISOString(),
     });
     setLogs(storage.getLogs());
+    notify(`${targetUser.displayName} status updated to ${state.toUpperCase()}.`);
+  };
+
+  const handleConfirmPending = async () => {
+    if (!pendingConfirm) return;
+    const action = pendingConfirm;
+    setPendingConfirm(null);
+    if (action.kind === 'role') {
+      await executeToggleAdminRole(action.target, action.nextRole);
+    } else {
+      await executeStatusChange(action.target, action.nextState, action.durationDays);
+    }
   };
 
   const handleAddRetailer = (e: React.FormEvent) => {
@@ -234,7 +277,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
       adminId: currentUser.uid,
       targetUserId: newRet.retailerId,
       actionType: 'RETAILER_UPDATE',
-      details: { reason: `Added partner store ${newRet.name} (structured JSON)` },
+      details: { reason: `Added partner store ${newRet.name}` },
       timestamp: new Date().toISOString(),
     });
     setLogs(storage.getLogs());
@@ -245,20 +288,79 @@ export const AdminDashboardModal: React.FC<Props> = ({
     setRetailers(storage.getRetailers());
   };
 
-  const handleResolveReport = async (reportId: string, resolution: 'reviewed' | 'dismissed') => {
+  const handleResolveReport = async (
+    reportId: string,
+    resolution: 'reviewed' | 'action_taken' | 'dismissed'
+  ) => {
     try {
       await callCloudFunction('moderateContent', { reportId, resolution });
     } catch {
-      // Demo fallback
+      // Local fallback
     }
-    const updated = reports.map((r) => (r.reportId === reportId ? { ...r, status: resolution } : r));
-    setReports(updated);
-    notify(`Report marked as ${resolution}.`);
+    storage.resolveReportLocal(reportId, resolution, currentUser.uid);
+    setReports(storage.getReports());
+    storage.addLog({
+      logId: `log_${Date.now()}`,
+      adminId: currentUser.uid,
+      targetUserId: reportId,
+      actionType: 'MODERATE_CONTENT',
+      details: { reason: `Report marked as ${resolution}` },
+      timestamp: new Date().toISOString(),
+    });
+    setLogs(storage.getLogs());
+    notify(`Report marked as ${resolution.replace('_', ' ')}.`);
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm safe-modal overflow-y-auto">
-      <div className="w-full max-w-4xl bg-[#FAF7F2] rounded-3xl shadow-2xl border border-[#C5A059]/30 overflow-hidden flex flex-col my-auto max-h-[92dvh] animate-in zoom-in-95 duration-200">
+      <div className="w-full max-w-4xl bg-[#FAF7F2] rounded-3xl shadow-2xl border border-[#C5A059]/30 overflow-hidden flex flex-col my-auto max-h-[92dvh] animate-in zoom-in-95 duration-200 relative">
+        {/* Explicit Confirmation Dialog */}
+        {pendingConfirm && (
+          <div className="absolute inset-0 z-30 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="w-full max-w-md rounded-3xl bg-white border border-[#D8CFC4] p-6 shadow-2xl space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-serif font-bold text-lg text-[#3C2F2F]">
+                    Confirm Administrative Action
+                  </h3>
+                  <p className="text-xs text-[#6B5E58] mt-1 leading-relaxed">
+                    {pendingConfirm.kind === 'role'
+                      ? pendingConfirm.nextRole === 'admin'
+                        ? `Grant full Admin privileges to ${pendingConfirm.target.displayName} (${pendingConfirm.target.email})?`
+                        : `Revoke Admin privileges from ${pendingConfirm.target.displayName} (${pendingConfirm.target.email})?`
+                      : pendingConfirm.nextState === 'banned'
+                      ? `Permanently ban ${pendingConfirm.target.displayName} (${pendingConfirm.target.email})? They will be blocked from signing in and posting.`
+                      : `Mute ${pendingConfirm.target.displayName} (${pendingConfirm.target.email}) for ${pendingConfirm.durationDays || 7} days?`}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingConfirm(null)}
+                  className="px-4 py-2.5 rounded-xl border border-[#D8CFC4] text-xs font-bold text-[#3C2F2F] hover:bg-[#FAF7F2] cursor-pointer min-h-[42px]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmPending}
+                  className={`px-4 py-2.5 rounded-xl text-xs font-bold text-white cursor-pointer min-h-[42px] ${
+                    pendingConfirm.kind === 'status' && pendingConfirm.nextState === 'banned'
+                      ? 'bg-rose-700 hover:bg-rose-800'
+                      : 'bg-[#B84A34] hover:bg-[#9C3C29]'
+                  }`}
+                >
+                  Confirm Action
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Header */}
         <div className="p-4 sm:p-5 bg-[#3C2F2F] text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
@@ -270,11 +372,12 @@ export const AdminDashboardModal: React.FC<Props> = ({
                 {t.adminTitle}
               </h2>
               <p className="text-[11px] text-[#F3DFB0]">
-                Firebase Custom Claims, Structured Retailer Cards & Moderation Queue
+                User Roles, Structured Retailer Partners & Community Moderation
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 cursor-pointer"
           >
@@ -282,9 +385,10 @@ export const AdminDashboardModal: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* Tabs (No raw HTML injection tab — strictly structured Firestore JSON) */}
+        {/* Tabs */}
         <div className="flex items-center gap-2 p-3 bg-[#F3EDE3] border-b border-[#E6DDD0] overflow-x-auto no-scrollbar shrink-0">
           <button
+            type="button"
             onClick={() => setActiveTab('users')}
             className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] ${
               activeTab === 'users' ? 'bg-[#3C2F2F] text-white' : 'text-[#5C4D4D] hover:bg-[#E6DDD0]'
@@ -296,6 +400,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
             </span>
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('retailers')}
             className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] ${
               activeTab === 'retailers'
@@ -309,6 +414,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
             </span>
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('reports')}
             className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] ${
               activeTab === 'reports'
@@ -320,6 +426,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
             <span>Moderation ({reports.filter((r) => r.status === 'open').length})</span>
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('logs')}
             className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-h-[40px] ${
               activeTab === 'logs' ? 'bg-[#3C2F2F] text-white' : 'text-[#5C4D4D] hover:bg-[#E6DDD0]'
@@ -343,22 +450,22 @@ export const AdminDashboardModal: React.FC<Props> = ({
             <div className="space-y-4">
               <div className="flex items-center gap-3">
                 <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-[#8C7C7C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-4 h-4 text-[#6B5E58] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={userSearchQuery}
                     onChange={(e) => setUserSearchQuery(e.target.value)}
-                    placeholder="Search users by name, email, or UID..."
-                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#D9CFC4] bg-white text-sm text-[#3C2F2F] focus:border-[#B84A34] focus:outline-none"
+                    placeholder="Search users by name, @username, email, or UID..."
+                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#D8CFC4] bg-white text-sm text-[#3C2F2F] focus:border-[#3C2F2F] focus:outline-none"
                   />
                 </div>
-                <span className="text-xs text-[#6E5E5E] font-medium shrink-0">
+                <span className="text-xs text-[#6B5E58] font-medium shrink-0">
                   {filteredUsers.length} user{filteredUsers.length !== 1 ? 's' : ''}
                 </span>
               </div>
 
-              <div className="border border-[#E6DDD0] rounded-2xl overflow-x-auto bg-white shadow-xs">
-                <table className="w-full text-left text-xs min-w-[640px]">
+              <div className="border border-[#D8CFC4] rounded-2xl overflow-x-auto bg-white shadow-xs">
+                <table className="w-full text-left text-xs min-w-[660px]">
                   <thead className="bg-[#F3EDE3] border-b border-[#E6DDD0] text-[#5C4D4D] uppercase font-bold">
                     <tr>
                       <th className="p-3">User Profile</th>
@@ -369,84 +476,116 @@ export const AdminDashboardModal: React.FC<Props> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E6DDD0]">
-                    {filteredUsers.map((u) => (
-                      <tr key={u.uid} className="hover:bg-[#FAF7F2]">
-                        <td className="p-3">
-                          <div className="flex items-center gap-2.5">
-                            <img src={u.photoURL} alt="" className="w-8 h-8 rounded-full object-cover" />
-                            <div>
-                              <p className="font-bold text-[#3C2F2F]">{u.displayName}</p>
-                              <p className="text-[10px] text-[#7A6A6A]">{u.email}</p>
+                    {filteredUsers.map((u) => {
+                      const isSelf = u.uid === currentUser.uid;
+                      const isRootAdmin = u.email.toLowerCase() === 'oharajoshua333@gmail.com';
+                      return (
+                        <tr key={u.uid} className="hover:bg-[#FAF7F2]">
+                          <td className="p-3">
+                            <div className="flex items-center gap-2.5">
+                              {u.photoURL ? (
+                                <img
+                                  src={u.photoURL}
+                                  alt=""
+                                  className="w-8 h-8 rounded-full object-cover"
+                                />
+                              ) : (
+                                <div className="w-8 h-8 rounded-full bg-[#3C2F2F] text-[#F3DFB0] flex items-center justify-center font-bold text-xs">
+                                  {u.displayName.slice(0, 1).toUpperCase()}
+                                </div>
+                              )}
+                              <div>
+                                <p className="font-bold text-[#3C2F2F]">
+                                  {u.displayName}{' '}
+                                  {isSelf && (
+                                    <span className="text-[10px] font-bold text-[#B84A34]">(You)</span>
+                                  )}
+                                </p>
+                                <p className="text-[10px] text-[#6B5E58]">
+                                  @{u.username || 'unset'} • {u.email}
+                                </p>
+                              </div>
                             </div>
-                          </div>
-                        </td>
-                        <td className="p-3">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                u.role === 'admin'
-                                  ? 'bg-[#3C2F2F] text-[#F3DFB0]'
-                                  : 'bg-[#F3EDE3] text-[#5C4D4D]'
+                          </td>
+                          <td className="p-3">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                  u.role === 'admin'
+                                    ? 'bg-[#3C2F2F] text-[#F3DFB0]'
+                                    : 'bg-[#F3EDE3] text-[#5C4D4D]'
+                                }`}
+                              >
+                                {u.role.toUpperCase()}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => requestToggleAdminRole(u)}
+                                disabled={isSelf || (isRootAdmin && u.role === 'admin')}
+                                title={
+                                  isSelf
+                                    ? 'Cannot demote your own admin session'
+                                    : isRootAdmin
+                                    ? 'Protected primary admin'
+                                    : undefined
+                                }
+                                className="px-2 py-1 rounded text-[10px] font-bold border border-[#3C2F2F]/30 hover:bg-[#3C2F2F] hover:text-white transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                              >
+                                {isRootAdmin
+                                  ? 'Root Admin'
+                                  : isSelf
+                                  ? 'Self Protected'
+                                  : u.role === 'admin'
+                                  ? 'Revoke'
+                                  : 'Make Admin'}
+                              </button>
+                            </div>
+                          </td>
+                          <td className="p-3">
+                            <button
+                              type="button"
+                              onClick={() => handleTogglePremium(u)}
+                              className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                                u.isPremium
+                                  ? 'bg-[#C5A059]/25 text-[#3C2F2F] border border-[#C5A059]'
+                                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
                               }`}
                             >
-                              {u.role.toUpperCase()}
-                            </span>
-                            <button
-                              onClick={() => handleToggleAdminRole(u)}
-                              disabled={
-                                u.email.toLowerCase() === 'oharajoshua333@gmail.com' &&
-                                u.role === 'admin'
-                              }
-                              className="px-2 py-1 rounded text-[10px] font-bold border border-[#3C2F2F]/30 hover:bg-[#3C2F2F] hover:text-white transition cursor-pointer disabled:opacity-50"
-                            >
-                              {u.email.toLowerCase() === 'oharajoshua333@gmail.com'
-                                ? 'Root Admin'
-                                : u.role === 'admin'
-                                ? 'Revoke'
-                                : 'Make Admin'}
+                              {u.isPremium ? '★ Premium ON' : 'Standard'}
                             </button>
-                          </div>
-                        </td>
-                        <td className="p-3">
-                          <button
-                            onClick={() => handleTogglePremium(u)}
-                            className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition cursor-pointer ${
-                              u.isPremium
-                                ? 'bg-[#C5A059]/25 text-[#3C2F2F] border border-[#C5A059]'
-                                : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
-                            }`}
-                          >
-                            {u.isPremium ? '★ Premium ON' : 'Standard'}
-                          </button>
-                        </td>
-                        <td className="p-3">
-                          <button
-                            onClick={() => handleResetPassword(u)}
-                            className="flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[#D9CFC4] bg-[#FAF7F2] hover:bg-[#E6DDD0] text-[11px] font-bold text-[#3C2F2F] transition cursor-pointer"
-                          >
-                            <KeyRound className="w-3.5 h-3.5 text-[#B84A34]" />
-                            <span>Reset</span>
-                          </button>
-                        </td>
-                        <td className="p-3 text-right">
-                          <select
-                            value={u.status.state}
-                            onChange={(e) =>
-                              handleStatusChange(
-                                u,
-                                e.target.value as 'active' | 'muted' | 'banned',
-                                e.target.value === 'muted' ? 7 : undefined
-                              )
-                            }
-                            className="text-xs p-1.5 rounded-lg border border-[#D9CFC4] font-bold cursor-pointer bg-white"
-                          >
-                            <option value="active">Active</option>
-                            <option value="muted">Mute (7d)</option>
-                            <option value="banned">Ban Account</option>
-                          </select>
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="p-3">
+                            <button
+                              type="button"
+                              onClick={() => handleResetPassword(u)}
+                              className="flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[#D8CFC4] bg-[#FAF7F2] hover:bg-[#E6DDD0] text-[11px] font-bold text-[#3C2F2F] transition cursor-pointer"
+                            >
+                              <KeyRound className="w-3.5 h-3.5 text-[#B84A34]" />
+                              <span>Reset</span>
+                            </button>
+                          </td>
+                          <td className="p-3 text-right">
+                            <select
+                              value={u.status.state}
+                              disabled={isSelf}
+                              title={isSelf ? 'Cannot mute or ban your own account' : undefined}
+                              onChange={(e) =>
+                                requestStatusChange(
+                                  u,
+                                  e.target.value as 'active' | 'muted' | 'banned',
+                                  e.target.value === 'muted' ? 7 : undefined
+                                )
+                              }
+                              className="text-xs p-1.5 rounded-lg border border-[#D8CFC4] font-bold cursor-pointer bg-white disabled:opacity-45 disabled:cursor-not-allowed"
+                            >
+                              <option value="active">Active</option>
+                              <option value="muted">Mute (7d)</option>
+                              <option value="banned">Ban Account</option>
+                            </select>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -456,12 +595,12 @@ export const AdminDashboardModal: React.FC<Props> = ({
           {activeTab === 'retailers' && (
             <div className="space-y-5">
               <div className="p-3.5 rounded-2xl bg-[#C5A059]/15 border border-[#C5A059]/40 text-xs text-[#3C2F2F]">
-                <strong>Security Standard:</strong> Retailer partner cards render strictly from structured Firestore JSON with HTTPS validation—no raw HTML injection.
+                <strong>Security Standard:</strong> Retailer partner cards render strictly from structured data with HTTPS validation.
               </div>
 
               <form
                 onSubmit={handleAddRetailer}
-                className="p-4 rounded-2xl bg-white border border-[#E6DDD0] space-y-3"
+                className="p-4 rounded-2xl bg-white border border-[#D8CFC4] space-y-3"
               >
                 <h4 className="font-bold text-xs uppercase tracking-wider text-[#3C2F2F]">
                   Add Structured Retailer Partner Card
@@ -473,21 +612,21 @@ export const AdminDashboardModal: React.FC<Props> = ({
                     value={newRetailerName}
                     onChange={(e) => setNewRetailerName(e.target.value)}
                     placeholder="Store Name (e.g. Net-a-Porter)"
-                    className="p-2.5 rounded-xl border border-[#D9CFC4] bg-[#FAF7F2]"
+                    className="p-2.5 rounded-xl border border-[#D8CFC4] bg-[#FAF7F2]"
                   />
                   <input
                     type="text"
                     value={newRetailerAffiliate}
                     onChange={(e) => setNewRetailerAffiliate(e.target.value)}
                     placeholder="Affiliate Partner ID (e.g. mefe_nap)"
-                    className="p-2.5 rounded-xl border border-[#D9CFC4] bg-[#FAF7F2]"
+                    className="p-2.5 rounded-xl border border-[#D8CFC4] bg-[#FAF7F2]"
                   />
                   <input
                     type="url"
                     value={newRetailerLogo}
                     onChange={(e) => setNewRetailerLogo(e.target.value)}
                     placeholder="HTTPS Logo Image URL"
-                    className="p-2.5 rounded-xl border border-[#D9CFC4] bg-[#FAF7F2]"
+                    className="p-2.5 rounded-xl border border-[#D8CFC4] bg-[#FAF7F2]"
                   />
                   <input
                     type="url"
@@ -495,7 +634,7 @@ export const AdminDashboardModal: React.FC<Props> = ({
                     value={newRetailerTemplate}
                     onChange={(e) => setNewRetailerTemplate(e.target.value)}
                     placeholder="https://store.com/search?q={query}&affid={affiliateId}"
-                    className="p-2.5 rounded-xl border border-[#D9CFC4] bg-[#FAF7F2]"
+                    className="p-2.5 rounded-xl border border-[#D8CFC4] bg-[#FAF7F2]"
                   />
                 </div>
                 <div className="flex justify-end">
@@ -513,22 +652,27 @@ export const AdminDashboardModal: React.FC<Props> = ({
                 {retailers.map((r) => (
                   <div
                     key={r.retailerId}
-                    className="p-3.5 rounded-2xl bg-white border border-[#E6DDD0] flex items-center justify-between gap-3"
+                    className="p-3.5 rounded-2xl bg-white border border-[#D8CFC4] flex items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <img src={r.logoUrl} alt={r.name} className="w-10 h-10 rounded-xl object-cover shrink-0" />
+                      <img
+                        src={r.logoUrl}
+                        alt={r.name}
+                        className="w-10 h-10 rounded-xl object-cover shrink-0"
+                      />
                       <div className="min-w-0">
                         <h5 className="font-bold text-xs text-[#3C2F2F] flex items-center gap-1">
                           {r.name}
                           <ExternalLink className="w-3 h-3 text-[#C5A059]" />
                         </h5>
-                        <p className="text-[10px] text-[#7A6A6A] truncate">{r.searchUrlTemplate}</p>
+                        <p className="text-[10px] text-[#6B5E58] truncate">{r.searchUrlTemplate}</p>
                         <span className="text-[10px] font-semibold text-[#B84A34]">
                           Tag: {r.affiliateId}
                         </span>
                       </div>
                     </div>
                     <button
+                      type="button"
                       onClick={() => handleDeleteRetailer(r.retailerId)}
                       className="p-2 text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer shrink-0"
                     >
@@ -542,44 +686,56 @@ export const AdminDashboardModal: React.FC<Props> = ({
 
           {activeTab === 'reports' && (
             <div className="space-y-3">
-              <p className="text-xs text-[#6E5E5E]">
-                User-generated content and AI output safety reports submitted by members.
+              <p className="text-xs text-[#6B5E58]">
+                Community safety reports submitted by members for posts, comments, or profiles.
               </p>
               {reports.length === 0 ? (
-                <div className="p-8 text-center rounded-2xl bg-white border border-[#E6DDD0] text-xs text-[#7A6A6A]">
+                <div className="p-8 text-center rounded-2xl bg-white border border-[#D8CFC4] text-xs text-[#6B5E58]">
                   No open content reports. Community guidelines compliance is clear.
                 </div>
               ) : (
                 reports.map((rep) => (
                   <div
                     key={rep.reportId}
-                    className="p-4 rounded-2xl bg-white border border-[#E6DDD0] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="p-4 rounded-2xl bg-white border border-[#D8CFC4] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold uppercase">
                           {rep.targetType}
                         </span>
                         <span className="text-xs font-bold text-[#3C2F2F]">{rep.reason}</span>
-                        <span className="text-[10px] uppercase font-bold text-[#8C7C7C]">
+                        <span className="text-[10px] uppercase font-bold text-[#6B5E58]">
                           ({rep.status})
                         </span>
                       </div>
-                      <p className="text-[11px] text-[#6E5E5E] mt-1">
+                      {rep.details && (
+                        <p className="text-xs text-[#3C2F2F] mt-1">{rep.details}</p>
+                      )}
+                      <p className="text-[11px] text-[#6B5E58] mt-1">
                         Target ID: {rep.targetId} • Reported {new Date(rep.createdAt).toLocaleString()}
                       </p>
                     </div>
                     {rep.status === 'open' && (
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 shrink-0">
                         <button
+                          type="button"
+                          onClick={() => handleResolveReport(rep.reportId, 'action_taken')}
+                          className="px-3 py-1.5 rounded-lg bg-[#B84A34] text-white text-xs font-bold cursor-pointer"
+                        >
+                          Action Taken
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleResolveReport(rep.reportId, 'reviewed')}
                           className="px-3 py-1.5 rounded-lg bg-[#3C2F2F] text-white text-xs font-bold cursor-pointer"
                         >
-                          Mark Reviewed
+                          Reviewed
                         </button>
                         <button
+                          type="button"
                           onClick={() => handleResolveReport(rep.reportId, 'dismissed')}
-                          className="px-3 py-1.5 rounded-lg border border-[#D9CFC4] text-[#5C4D4D] text-xs font-bold cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg border border-[#D8CFC4] text-[#5C4D4D] text-xs font-bold cursor-pointer"
                         >
                           Dismiss
                         </button>
@@ -593,31 +749,38 @@ export const AdminDashboardModal: React.FC<Props> = ({
 
           {activeTab === 'logs' && (
             <div className="space-y-2">
-              <p className="text-xs text-[#6E5E5E] mb-3">
+              <p className="text-xs text-[#6B5E58] mb-3">
                 Immutable audit trail of administrative interventions.
               </p>
-              {logs.map((log) => (
-                <div
-                  key={log.logId}
-                  className="p-3 rounded-2xl bg-white border border-[#E6DDD0] text-xs flex items-center justify-between gap-3"
-                >
-                  <div>
-                    <span className="font-bold text-[#B84A34] mr-2">[{log.actionType}]</span>
-                    <span className="text-[#3C2F2F]">
-                      Target: {log.targetUserId} — {log.details.reason || 'Admin action'}
+              {logs.length === 0 ? (
+                <div className="p-8 text-center rounded-2xl bg-white border border-[#D8CFC4] text-xs text-[#6B5E58]">
+                  No administrative audit entries recorded yet.
+                </div>
+              ) : (
+                logs.map((log) => (
+                  <div
+                    key={log.logId}
+                    className="p-3 rounded-2xl bg-white border border-[#D8CFC4] text-xs flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <span className="font-bold text-[#B84A34] mr-2">[{log.actionType}]</span>
+                      <span className="text-[#3C2F2F]">
+                        Target: {log.targetUserId} — {log.details.reason || 'Admin action'}
+                      </span>
+                    </div>
+                    <span className="text-[10px] text-[#6B5E58] shrink-0">
+                      {new Date(log.timestamp).toLocaleString()}
                     </span>
                   </div>
-                  <span className="text-[10px] text-[#8C7C7C] shrink-0">
-                    {new Date(log.timestamp).toLocaleString()}
-                  </span>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           )}
         </div>
 
         <div className="p-4 border-t border-[#E6DDD0] bg-[#F3EDE3] flex justify-end shrink-0">
           <button
+            type="button"
             onClick={onClose}
             className="px-5 py-2.5 rounded-xl bg-[#3C2F2F] text-white text-xs font-bold cursor-pointer min-h-[44px]"
           >

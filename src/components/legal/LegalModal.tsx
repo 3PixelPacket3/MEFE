@@ -26,7 +26,7 @@ export const LegalModal: React.FC<Props> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center safe-modal bg-black/65 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-3xl max-h-[90dvh] bg-white text-[#3C2F2F] rounded-3xl overflow-hidden shadow-2xl flex flex-col border border-[#E6DDD0]">
+      <div className="relative w-full max-w-3xl max-h-[90dvh] bg-white text-[#3C2F2F] rounded-3xl overflow-hidden shadow-2xl flex flex-col border border-[#D8CFC4]">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E6DDD0] bg-[#FAF7F2] shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-[#B84A34]/15 text-[#B84A34] flex items-center justify-center">
@@ -36,12 +36,13 @@ export const LegalModal: React.FC<Props> = ({
               <h2 className="font-serif font-bold text-lg text-[#3C2F2F]">
                 Legal, Privacy & Store Compliance
               </h2>
-              <p className="text-[11px] text-[#7A6A6A]">MEFE Platform Policies • Version 2.0 (2026)</p>
+              <p className="text-[11px] text-[#6B5E58]">MEFE Platform Policies • Version 2.1 (2026)</p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-[#F3EDE3] text-[#7A6A6A] hover:text-[#3C2F2F] transition cursor-pointer"
+            className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-[#F3EDE3] text-[#6B5E58] hover:text-[#3C2F2F] transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -53,7 +54,7 @@ export const LegalModal: React.FC<Props> = ({
               { id: 'privacy', label: 'Privacy Policy', icon: ShieldCheck },
               { id: 'terms', label: 'Terms of Service', icon: FileText },
               { id: 'guidelines', label: 'Community Guidelines', icon: Users },
-              { id: 'security', label: 'Cloud Security', icon: Lock },
+              { id: 'security', label: 'Account Security', icon: Lock },
               { id: 'cookies', label: 'Offline Storage', icon: Cookie },
             ] as const
           ).map((tab) => {
@@ -61,11 +62,12 @@ export const LegalModal: React.FC<Props> = ({
             return (
               <button
                 key={tab.id}
+                type="button"
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-t-xl transition shrink-0 cursor-pointer ${
                   activeTab === tab.id
                     ? 'bg-white text-[#B84A34] border-t-2 border-[#B84A34]'
-                    : 'text-[#6C5D5D] hover:text-[#3C2F2F]'
+                    : 'text-[#6B5E58] hover:text-[#3C2F2F]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -83,14 +85,14 @@ export const LegalModal: React.FC<Props> = ({
                   <CheckCircle2 className="w-4 h-4" /> Privacy-First Architecture
                 </h3>
                 <p className="text-xs text-[#5C4D4D]">
-                  Your closet items, personalized avatar photos, and daily mood journal belong strictly to you. We never sell personal wardrobe data or use private photos to train external AI models.
+                  Your closet items, outfit calendar, and daily mood journal belong strictly to you. Your email address is stored privately in an owner-only account record and never exposed publicly to other members.
                 </p>
               </div>
               <p>
-                <strong>Data Deletion & Portability:</strong> Export all data as JSON or permanently delete your Firebase Auth account, Firestore documents, and Storage assets anytime from Profile & Settings or at <code>#/delete-account</code>.
+                <strong>Data Deletion & Portability:</strong> Export all your data as JSON or permanently delete your account, cloud documents, and uploaded images anytime from Settings → Data & Membership or at <code>#/delete-account</code>.
               </p>
               <p>
-                <strong>Biometric & Avatar Consent:</strong> Personalized Avatar generation requires explicit opt-in consent and defaults to immediate source-photo deletion after avatar creation.
+                <strong>Profile Privacy Controls:</strong> Switch your profile to Private anytime to require manual approval for new followers, and choose default visibility (Everyone, Followers Only, or Only Me) for shared looks.
               </p>
             </div>
           )}
@@ -98,7 +100,7 @@ export const LegalModal: React.FC<Props> = ({
           {activeTab === 'terms' && (
             <div className="space-y-4">
               <p>
-                By using MEFE, you retain intellectual property ownership of your uploaded garment photos and journal reflections.
+                By using MEFE, you retain full ownership of your uploaded garment photos, outfits, and journal reflections.
               </p>
               <p>
                 <strong>Non-Medical Wellness Disclaimer:</strong> MEFE provides personal style and mood reflection tools for lifestyle self-expression only—not medical or mental-health diagnosis or treatment.
@@ -115,7 +117,7 @@ export const LegalModal: React.FC<Props> = ({
               <ul className="list-disc pl-5 space-y-1.5">
                 <li>Be respectful and empowering—zero tolerance for harassment, hate speech, or abuse.</li>
                 <li>No explicit NSFW, violent, or nonconsensual imagery.</li>
-                <li>Members can report any post, comment, or AI output and immediately block users to filter them from the feed.</li>
+                <li>Members can report any post, comment, or account, mute users, or block accounts to remove them immediately from their feed and followers.</li>
               </ul>
             </div>
           )}
@@ -123,10 +125,10 @@ export const LegalModal: React.FC<Props> = ({
           {activeTab === 'security' && (
             <div className="space-y-4">
               <p>
-                <strong>Zero Client-Side Secrets:</strong> All Gemini AI, visual search, and administrative operations run exclusively in authenticated Firebase Cloud Functions (Gen 2) protected by Firebase Auth ID tokens and App Check.
+                <strong>Password-Protected Accounts:</strong> Every MEFE account is secured behind authenticated sign-in with strong password rules (minimum 8 characters, uppercase, lowercase, number, and symbol) plus re-authentication checks before changing email, password, or deleting an account.
               </p>
               <p>
-                <strong>Strict Firestore & Storage Rules:</strong> Every private collection (`closet_items`, `outfits`, `journal_entries`, `insights`) and Storage bucket path (`users/{'{uid}'}/**`) enforces owner-only access and forbids client-side escalation of `role`, `isPremium`, or `status`.
+                <strong>Strict Server-Enforced Rules:</strong> Private collections (`closet_items`, `outfits`, `journal_entries`, private account records) and Storage paths (`users/{'{uid}'}/**`) enforce owner-only access and forbid non-admin modification of `role`, `isPremium`, or `status`.
               </p>
             </div>
           )}
@@ -134,15 +136,16 @@ export const LegalModal: React.FC<Props> = ({
           {activeTab === 'cookies' && (
             <div className="space-y-4">
               <p>
-                MEFE uses Firestore IndexedDB persistent multi-tab caching, `localStorage` for UI preferences, and `sessionStorage` for the once-per-session 3D Closet Doors animation. We do not use third-party advertising trackers.
+                MEFE uses local offline caching (IndexedDB and local storage) so your closet and mood journal remain responsive even when your network connection drops. We do not use third-party advertising trackers.
               </p>
             </div>
           )}
         </div>
 
         <div className="px-6 py-3.5 border-t border-[#E6DDD0] bg-[#FAF7F2] flex items-center justify-between shrink-0">
-          <span className="text-[11px] text-[#7A6A6A]">Contact: legal@mefe.app</span>
+          <span className="text-[11px] text-[#6B5E58]">Contact: legal@mefe.app</span>
           <button
+            type="button"
             onClick={onClose}
             className="px-5 py-2.5 rounded-xl bg-[#3C2F2F] hover:bg-[#261E1D] text-white text-xs font-bold transition cursor-pointer min-h-[44px]"
           >

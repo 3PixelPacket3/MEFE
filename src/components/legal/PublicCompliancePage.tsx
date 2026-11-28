@@ -49,7 +49,7 @@ export const PublicCompliancePage: React.FC<Props> = ({
             </div>
             <div>
               <span className="font-serif font-extrabold text-lg text-[#3C2F2F]">MEFE</span>
-              <p className="text-[11px] text-[#7A6A6A]">Official Public Compliance Document</p>
+              <p className="text-[11px] text-[#6B5E58]">Official Public Compliance Document</p>
             </div>
           </div>
 
@@ -63,29 +63,29 @@ export const PublicCompliancePage: React.FC<Props> = ({
           </button>
         </div>
 
-        <article className="p-6 sm:p-8 rounded-3xl bg-white border border-[#E6DDD0] shadow-sm space-y-5">
+        <article className="p-6 sm:p-8 rounded-3xl bg-white border border-[#D8CFC4] shadow-sm space-y-5">
           <div className="flex items-center gap-2.5 pb-4 border-b border-[#F3EDE3]">
             {titles[slug].icon}
             <div>
               <h1 className="font-serif font-extrabold text-2xl text-[#3C2F2F]">
                 {titles[slug].title}
               </h1>
-              <p className="text-xs text-[#7A6A6A]">Effective Date: November 28, 2026 • Version 2.0</p>
+              <p className="text-xs text-[#6B5E58]">Effective Date: November 28, 2026 • Version 2.1</p>
             </div>
           </div>
 
           {slug === 'privacy' && (
             <div className="space-y-4 text-sm text-[#4A3E3E] leading-relaxed">
               <p>
-                MEFE respects your privacy. Your wardrobe photographs, personalized Avatar Studio assets, outfit calendar plans, and daily mood journal reflections are stored privately under your authenticated Firebase UID using Cloud Firestore and Firebase Storage.
+                MEFE respects your privacy. Your wardrobe photographs, outfit studio designs, outfit calendar plans, and daily mood journal reflections are stored privately under your authenticated account ID.
               </p>
-              <h2 className="font-bold text-[#3C2F2F]">1. Photo & Biometric Avatar Privacy</h2>
+              <h2 className="font-bold text-[#3C2F2F]">1. Private Account & Profile Controls</h2>
               <p>
-                Face and full-body photos uploaded to personalize your Avatar require explicit opt-in consent. They are never sold or used to train external AI models. When “Delete source photos immediately” is enabled, source uploads are erased immediately after avatar creation.
+                Your email address and reminder settings are stored in a private owner-only account document and never shared publicly. You can set your profile to Private, control who can comment, and manage blocked or muted accounts anytime in Settings.
               </p>
               <h2 className="font-bold text-[#3C2F2F]">2. Data Export & Erasure</h2>
               <p>
-                You can export your complete wardrobe and journal archive in JSON format anytime from Profile & Settings, or permanently delete your account and all cloud/storage records in-app or via <code>/delete-account</code>.
+                You can export your complete wardrobe and journal archive in JSON format anytime from Settings, or permanently delete your account and all cloud/storage records in-app or via <code>/delete-account</code>.
               </p>
               <h2 className="font-bold text-[#3C2F2F]">3. Contact</h2>
               <p>Privacy inquiries: <strong>privacy@mefe.app</strong></p>
@@ -117,7 +117,7 @@ export const PublicCompliancePage: React.FC<Props> = ({
                 <li>Zero tolerance for harassment, hate speech, threats, or bullying.</li>
                 <li>No sexually explicit, violent, or nonconsensual imagery.</li>
                 <li>Only post original outfit photos or imagery you have permission to share.</li>
-                <li>Every post, comment, and AI render includes Report and Block controls. Blocking immediately hides the blocked author from your feed.</li>
+                <li>Every post, comment, and profile includes Report, Mute, and Block controls. Blocking immediately removes the blocked account from your feed and followers.</li>
               </ul>
             </div>
           )}
@@ -125,7 +125,7 @@ export const PublicCompliancePage: React.FC<Props> = ({
           {slug === 'delete-account' && (
             <div className="space-y-4 text-sm text-[#4A3E3E] leading-relaxed">
               <p>
-                In compliance with Apple App Store Guideline 5.1.1(v) and Google Play Data Safety requirements, you can permanently delete your MEFE account and all associated cloud data (Firebase Auth login, Firestore wardrobe/outfits/journals/posts, and Firebase Storage photos).
+                In compliance with Apple App Store Guideline 5.1.1(v) and Google Play Data Safety requirements, you can permanently delete your MEFE account and all associated cloud data (authentication login, wardrobe, outfits, journal entries, posts, follows, bookmarks, and uploaded images).
               </p>
               {deletedBanner ? (
                 <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center gap-2 font-semibold">
@@ -133,7 +133,10 @@ export const PublicCompliancePage: React.FC<Props> = ({
                   <span>Your permanent account deletion request has been processed.</span>
                 </div>
               ) : (
-                <form onSubmit={handleDeleteRequest} className="space-y-3 p-4 rounded-2xl bg-[#FAF7F2] border border-[#E6DDD0]">
+                <form
+                  onSubmit={handleDeleteRequest}
+                  className="space-y-3 p-4 rounded-2xl bg-[#FAF7F2] border border-[#D8CFC4]"
+                >
                   <label className="text-xs font-bold uppercase text-[#5C4D4D] block">
                     Confirm Your Account Email
                   </label>
@@ -143,7 +146,7 @@ export const PublicCompliancePage: React.FC<Props> = ({
                     value={confirmEmail}
                     onChange={(e) => setConfirmEmail(e.target.value)}
                     placeholder="you@example.com"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D9CFC4] bg-white"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D8CFC4] bg-white"
                   />
                   <button
                     type="submit"
